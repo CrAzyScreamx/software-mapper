@@ -1,0 +1,71 @@
+/** The JSON the server sends and the web app reads. Dates are ISO strings, money is US dollars. */
+
+export type Session = { state: 'setup' | 'signedOut' } | { state: 'signedIn'; login: string };
+
+export type RepositoryStatus = 'ready' | 'building' | 'stale' | 'stopped' | 'failed';
+export type Repository = { id: string; name: string; status: RepositoryStatus; mappedAt: string | null; error: string | null };
+export type AvailableRepository = { githubId: number; name: string; lines: number; cost: number };
+export type Estimate = { githubId: number; name: string; lines: number; cost: number; folders: { path: string; lines: number }[] };
+export type StartBuild = { githubId: number; limit: number };
+
+export type ComponentState = 'done' | 'explaining' | 'waiting';
+export type System = { id: string; name: string; explanation: string };
+export type Component = { id: string; systemId: string; name: string; lines: number; state: ComponentState };
+/** `from` uses `to`. `weight` is how many places in the code do so. */
+export type Link = { from: string; to: string; weight: number };
+export type SourceFile = { id: string; componentId: string; path: string; lines: number };
+export type CodeMap = { repository: Repository; systems: System[]; components: Component[]; links: Link[]; files: SourceFile[] };
+
+export type BuildState = 'reading' | 'grouping' | 'explaining' | 'stopped' | 'limit' | 'failed' | 'done';
+export type Build = {
+  state: BuildState;
+  percent: number;
+  spent: number;
+  limit: number;
+  minutesLeft: number | null;
+  /** Share of the weekly Claude use that is gone, 0 to 1. Only with a subscription. */
+  weeklyUse: number | null;
+  error: string | null;
+  map: Omit<CodeMap, 'repository'>;
+};
+
+export type Snippet = { fileId: string; path: string; startLine: number; code: string };
+export type FileDetail = { id: string; path: string; lines: number; explanation: string; snippet: Snippet | null };
+export type Explanation = {
+  text: string;
+  writtenBy: 'claude' | 'owner';
+  /** Claude's newer text, set when the code changed after the owner's edit. */
+  suggestion: string | null;
+};
+export type ComponentDetail = {
+  id: string;
+  name: string;
+  system: { id: string; name: string };
+  lines: number;
+  explanation: Explanation;
+  uses: { id: string; name: string }[];
+  usedBy: { id: string; name: string }[];
+  outside: string[];
+  files: FileDetail[];
+};
+
+export type SearchHit = { componentId: string; fileId: string | null } | null;
+export type Lookup = {
+  id: string;
+  question: string;
+  askedAt: string;
+  /** Null when nothing matched. */
+  answer: { componentId: string; name: string; explanation: string; uses: string[]; usedBy: string[]; snippets: Snippet[] } | null;
+  /** Set when nothing matched. */
+  closest: { componentId: string; name: string } | null;
+};
+
+export type ClaudeAccess = 'apiKey' | 'subscription';
+export type Settings = {
+  claude: { active: ClaudeAccess | null; apiKeyEnding: string | null; subscriptionUntil: string | null };
+  spending: { month: string; spent: number; limit: number };
+  github: { repositories: number; installUrl: string };
+};
+export type AgentCommand = { command: string };
+
+export type ApiError = { error: string };

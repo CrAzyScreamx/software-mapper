@@ -7,11 +7,12 @@ import { sure } from './lib/sure.ts';
 beforeEach(() => calls.mockClear());
 afterEach(() => {
   window.history.replaceState(null, '', '/');
+  sessionStorage.clear();
 });
 
 test('first-time setup checks the code, then posts the manifest to GitHub', async () => {
   serve('setup');
-  render(<App />);
+  const { unmount } = render(<App />);
   await click('button', 'Continue');
   await screen.findByText('Enter the code first.');
   type('Setup code', 'wrong');
@@ -23,6 +24,15 @@ test('first-time setup checks the code, then posts the manifest to GitHub', asyn
   expect(form.method).toBe('post');
   expect(form.action).toBe('https://github.com/settings/apps/new?state=example');
   expect([...new FormData(form)]).toEqual([['manifest', '{"name":"Software Mapper"}']]);
+
+  // The code works once, so a reload must not ask for it again. After a failure a new code is needed.
+  unmount();
+  const second = render(<App />);
+  await screen.findByRole('button', { name: 'Create on GitHub' });
+  second.unmount();
+  window.history.replaceState(null, '', '/?error=setupEnded');
+  render(<App />);
+  await screen.findByRole('textbox', { name: 'Setup code' });
 });
 
 test('sign-in explains a failure from GitHub’s side, and never shows words from the address', async () => {

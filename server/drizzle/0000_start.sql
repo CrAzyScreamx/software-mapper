@@ -12,7 +12,6 @@ CREATE TABLE "builds" (
 	"minutes_left" integer,
 	"weekly_use" double precision,
 	"error" text,
-	"checkpoint" jsonb,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"finished_at" timestamp with time zone
 );
@@ -43,8 +42,7 @@ CREATE TABLE "components" (
 	"explanation" text DEFAULT '' NOT NULL,
 	"explained_hash" text,
 	"owner_text" text,
-	"owner_saw_hash" text,
-	"owner_edited_at" timestamp with time zone
+	"owner_saw_hash" text
 );
 --> statement-breakpoint
 CREATE TABLE "connections" (
@@ -93,6 +91,7 @@ CREATE TABLE "jobs" (
 	"lease_until" timestamp with time zone,
 	"claim" uuid,
 	"error" text,
+	"parts_done" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
@@ -132,6 +131,7 @@ CREATE TABLE "repositories" (
 	"mapped_at" timestamp with time zone,
 	"latest_commit" text,
 	"build_limit" numeric(12, 6) DEFAULT 20 NOT NULL,
+	"left_out_files" integer DEFAULT 0 NOT NULL,
 	"agent_token_hash" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "repositories_githubId_unique" UNIQUE("github_id"),
@@ -175,8 +175,7 @@ CREATE TABLE "symbols" (
 	"name" text NOT NULL,
 	"kind" text NOT NULL,
 	"start_line" integer NOT NULL,
-	"end_line" integer NOT NULL,
-	"exported" boolean DEFAULT false NOT NULL
+	"end_line" integer NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "systems" (

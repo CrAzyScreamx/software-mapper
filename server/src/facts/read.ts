@@ -194,7 +194,8 @@ function resolveName(
   const file = files.get(path);
   if (!file || seen.has(`${path}\n${name}`)) return null;
   seen.add(`${path}\n${name}`);
-  const wanted = name === 'default' && !local ? file.mainExport : name;
+  const inside = local ? undefined : file.parsed.renamed.get(name);
+  const wanted = inside ?? (name === 'default' && !local ? file.mainExport : name);
   const symbol = wanted === null ? undefined : file.byName.get(wanted);
   if (symbol !== undefined) return { file: path, symbol };
   const binding = file.bindings.get(wanted ?? name);

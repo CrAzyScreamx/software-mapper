@@ -52,6 +52,55 @@ export function four() { store.load(); }`,
   ]);
 });
 
+test('TypeScript that the parser does not know is still read', async () => {
+  const dir = await writeFiles({
+    'types.ts': 'export type Name = string;',
+    'get.ts': `export type * from './types'
+interface Get<E> {
+  <Key extends keyof E>(key: Key): E[Key]
+  // Several forms.
+  <
+    Key extends string
+  >(key: Key): Promise<Key>
+}
+export const get: Get<object> = () => 1
+export class Store {}`,
+    'view.tsx': `import { get } from './get'
+export const View = () => (
+  <p>{get('a')}</p>
+)`,
+  });
+  const facts = await readFacts(dir);
+  expect(facts.files.filter((file) => file.misread)).toEqual([]);
+  expect(facts.files.find((file) => file.path === 'get.ts')?.symbols).toEqual([
+    { name: 'get', kind: 'function', startLine: 9, endLine: 9 },
+    { name: 'Store', kind: 'class', startLine: 10, endLine: 10 },
+  ]);
+  expect(describeAll(facts)).toEqual([
+    'call certain view.tsx#View > get.ts#get',
+    'import certain get.ts > types.ts',
+    'import certain view.tsx > get.ts',
+  ]);
+});
+
+test('a call is found under another exported name, and next to a type that uses its name', async () => {
+  const dir = await writeFiles({
+    'base.ts': `class Hono {}
+function start() {}
+function main() {}
+export { Hono as HonoBase, start as begin, main as default };`,
+    'index.ts': "import { begin } from './base';\nexport { begin as go };",
+    'app.ts': `import main, { HonoBase } from './base';
+import { go } from './index';
+export function app(callback: (go: string) => void) { new HonoBase(); go(); main(); }`,
+  });
+  expect(describeAll(await readFacts(dir)).filter((line) => line.startsWith('call'))).toEqual([
+    'call certain app.ts#app > base.ts#Hono',
+    'call certain app.ts#app > base.ts#main',
+    'call certain app.ts#app > base.ts#start',
+  ]);
+});
+
 test('required modules, circular exports and broken files', async () => {
   const dir = await writeFiles({
     'a.js': "const { run: go } = require('./b');\nexport function start() { go(); }",

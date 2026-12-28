@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app.ts';
 import { printSetupCode } from './auth/setup.ts';
 import type { Db } from './db/client.ts';
+import { getApp } from './github/app.ts';
 import { startChecks } from './github/check.ts';
 import { removeOldCopies } from './github/copy.ts';
 import { settleLost } from './maps/spend.ts';
@@ -34,6 +35,8 @@ export async function startServer(
     );
     starting.once('error', reject);
   });
+  // With another ENCRYPTION_KEY nobody could sign in, and this error says why.
+  await getApp(db);
   await removeOldCopies();
   await printSetupCode(db);
   await settleLost(db);

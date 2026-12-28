@@ -81,7 +81,9 @@ function BuildView() {
     });
   };
   const retried = error ?? (isRunning(build) ? build.error : null);
-  const problem = action.error || (retried ? `${retried} Trying again.` : (build.error ?? lost?.error ?? ''));
+  // What the owner reads when nothing happens by itself makes no sense beside "Trying again".
+  const trying = retried && `${retried.replace(/ Try again[^.]*\.$/, '')} Trying again.`;
+  const problem = action.error || trying || (build.error ?? lost?.error ?? '');
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
       <PageHeader title={name}>

@@ -250,7 +250,6 @@ export const saveOwnText = (
     // Postgres can't store a zero character.
     ownerText: text.replaceAll('\0', ''),
     ownerSawHash: version,
-    ownerEditedAt: new Date(),
   });
 
 export const keepOwnText = (
@@ -261,4 +260,4 @@ export const keepOwnText = (
 ): Promise<Explanation> => change(db, repositoryId, componentId, { ownerSawHash: version });
 
 export const useClaudeText = (db: Db, repositoryId: string, componentId: string): Promise<Explanation> =>
-  change(db, repositoryId, componentId, { ownerText: null, ownerSawHash: null, ownerEditedAt: null });
+  change(db, repositoryId, componentId, { ownerText: null, ownerSawHash: null });

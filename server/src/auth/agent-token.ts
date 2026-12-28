@@ -11,14 +11,19 @@ export type AgentEnv = { Variables: { repositoryId: string } };
 export async function createAgentToken(
   db: Db,
   repositoryId: string,
-): Promise<{ token: string; slug: string } | undefined> {
+): Promise<{ token: string; slug: string; replaced: boolean } | undefined> {
   const token = `smt_${newToken()}`;
+  const [before] = await db
+    .select({ hash: repositories.agentTokenHash })
+    .from(repositories)
+    .where(eq(repositories.id, repositoryId));
   const [repository] = await db
     .update(repositories)
     .set({ agentTokenHash: hashToken(token) })
     .where(eq(repositories.id, repositoryId))
     .returning({ slug: repositories.slug });
-  return repository === undefined ? undefined : { token, slug: repository.slug };
+  if (repository === undefined) return undefined;
+  return { token, slug: repository.slug, replaced: before?.hash != null };
 }
 
 /** For `/mcp/:repository`: the token must belong to the repository in the address. */

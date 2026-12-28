@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -5,10 +6,12 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { startSetup, printSetupCode } from './auth/setup.ts';
-import { builds, components, repositories, systems } from './db/schema.ts';
+import { encrypt } from './db/encryption.ts';
+import { builds, components, githubApp, repositories, systems } from './db/schema.ts';
 import { testDb } from './db/testing.ts';
 import { env } from './env.ts';
 import { copyRepository } from './github/copy.ts';
+import { connectFakeApp } from './github/fake.ts';
 import { enqueue } from './jobs/queue.ts';
 import { startServer } from './server.ts';
 
@@ -107,4 +110,27 @@ test('a new server can start only once the last calls of the old one have ended'
   await stopped;
   const next = await startServer(db, { build: none, update: none }, port, '127.0.0.1');
   await next.stop();
+});
+
+test('a server with another key than the one its secrets were stored with does not start', async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  await connectFakeApp(db);
+  await db.update(githubApp).set({ privateKeyEncrypted: encrypt('key', 'other') });
+  await expect(startServer(db, { build: none, update: none }, await freePort(), '127.0.0.1')).rejects.toThrow(
+    'Was ENCRYPTION_KEY changed?',
+  );
+});
+
+test.each([
+  ['a wrong password', 'mapper:wrong@', /DATABASE_URL.*: password authentication failed/],
+  ['a database that is not there', 'mapper:mapper@127.0.0.1:1/x?', /DATABASE_URL.*: .*ECONNREFUSED/],
+])('the program says in one line that it could not start because of %s', (_, login, expected) => {
+  const url = env.DATABASE_URL.replace('mapper:mapper@', login);
+  const { status, stderr } = spawnSync(process.execPath, ['src/index.ts'], {
+    env: { ...process.env, DATABASE_URL: url, PUBLIC_URL: env.PUBLIC_URL },
+    encoding: 'utf8',
+  });
+  expect(status).toBe(1);
+  expect(stderr.trim()).toMatch(expected);
+  expect(stderr.trim().split('\n')).toHaveLength(1);
 });

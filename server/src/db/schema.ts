@@ -171,8 +171,6 @@ export const builds = pgTable(
     /** 0 to 1, subscription only. */
     weeklyUse: doublePrecision(),
     error: text(),
-    /** Paid results not yet in the map tables, such as a part of the grouping. Owned by maps. */
-    checkpoint: jsonb().$type<unknown>(),
     createdAt: createdAt(),
     finishedAt: time(),
   },
@@ -218,7 +216,6 @@ export const components = pgTable(
     ownerText: text(),
     /** The `codeHash` the owner last saw. When it differs, the code changed under the owner's text. */
     ownerSawHash: text(),
-    ownerEditedAt: time(),
   },
   (t) => [index().on(t.repositoryId), index().on(t.systemId)],
 );
@@ -259,7 +256,6 @@ export const symbols = pgTable(
     kind: text().notNull(),
     startLine: integer().notNull(),
     endLine: integer().notNull(),
-    exported: boolean().notNull().default(false),
   },
   (t) => [index().on(t.fileId), index().on(t.repositoryId, t.name)],
 );

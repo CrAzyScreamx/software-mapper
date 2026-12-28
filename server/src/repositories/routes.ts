@@ -38,8 +38,10 @@ export const repositoryRoutes = (db: Db) =>
     .post('/:id/token', id, async (c) => {
       const created = await createAgentToken(db, c.req.valid('param').id);
       if (created === undefined) throw new HTTPException(404, { message: 'This repository has no map.' });
+      // Claude Code refuses to add a name it already has. The semicolon works in PowerShell and in Unix shells.
+      const removeOld = created.replaced ? 'claude mcp remove software-mapper; ' : '';
       const answer: AgentCommand = {
-        command: `claude mcp add --transport http software-mapper ${env.PUBLIC_URL}/mcp/${created.slug} --header "Authorization: Bearer ${created.token}"`,
+        command: `${removeOld}claude mcp add --transport http software-mapper ${env.PUBLIC_URL}/mcp/${created.slug} --header "Authorization: Bearer ${created.token}"`,
       };
       return c.json(answer);
     });

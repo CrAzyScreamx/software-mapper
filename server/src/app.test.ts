@@ -268,21 +268,22 @@ test('an agent token opens its own repository, until a new one replaces it', asy
     defaultBranch: 'main',
     status: 'ready',
   });
-  const newToken = async () => {
+  const newToken = async (start: string) => {
     const { command } = (await json(call('POST', `/api/repositories/${id}/token`))) as { command: string };
+    expect(command.startsWith(start)).toBe(true);
     expect(command).toContain(`${env.PUBLIC_URL}/mcp/shop `);
     return /Bearer (smt_[\w-]{43})"/.exec(command)?.[1] ?? '';
   };
   const ask = (slug: string, token: string) =>
     call('POST', `/mcp/${slug}`, {}, { authorization: `Bearer ${token}`, origin: '', cookie: '' });
 
-  const first = await newToken();
+  const first = await newToken('claude mcp add ');
   expect(JSON.stringify(await db.select().from(repositories))).not.toContain(first);
   expect(await json(ask('shop', first))).toEqual({ repositoryId: id });
   expect((await ask('other', first)).status).toBe(401);
   expect((await ask('missing', first)).status).toBe(401);
   expect((await call('POST', '/mcp/shop', {})).status).toBe(401);
-  const second = await newToken();
+  const second = await newToken('claude mcp remove software-mapper; claude mcp add ');
   expect((await ask('shop', first)).status).toBe(401);
   expect((await ask('shop', second)).status).toBe(200);
 });

@@ -1,5 +1,5 @@
 {
-  "id": "e00daf80-a0ca-4299-be6e-fd4a1f070e9b",
+  "id": "78463541-ad1d-4e3c-a8a4-e78890d9fc2c",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -82,12 +82,6 @@
         "error": {
           "name": "error",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "checkpoint": {
-          "name": "checkpoint",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -413,12 +407,6 @@
         "owner_saw_hash": {
           "name": "owner_saw_hash",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "owner_edited_at": {
-          "name": "owner_edited_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }
@@ -963,6 +951,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "parts_done": {
+          "name": "parts_done",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1366,6 +1361,13 @@
           "notNull": true,
           "default": 20
         },
+        "left_out_files": {
+          "name": "left_out_files",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "agent_token_hash": {
           "name": "agent_token_hash",
           "type": "text",
@@ -1612,13 +1614,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
-        },
-        "exported": {
-          "name": "exported",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         }
       },
       "indexes": {

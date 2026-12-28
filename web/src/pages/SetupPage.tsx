@@ -11,8 +11,16 @@ import { api } from '../lib/api.ts';
 
 const schema = z.object({ code: z.string().trim().min(1, 'Enter the code first.') });
 
+/** The code works once, so this tab remembers the step after it: for a reload, or Back from GitHub. */
+const KEPT = 'mapper:setup';
+function keptForm(): SetupForm | null {
+  // After a failure the step is over, and a new code is needed.
+  if (window.location.search.includes('error=')) sessionStorage.removeItem(KEPT);
+  return JSON.parse(sessionStorage.getItem(KEPT) ?? 'null') as SetupForm | null;
+}
+
 export function SetupPage() {
-  const [github, setGithub] = useState<SetupForm | null>(null);
+  const [github, setGithub] = useState(keptForm);
   const { busy, error, run } = useAction();
   const { register, handleSubmit, formState } = useForm({
     resolver: zodResolver(schema),
@@ -20,7 +28,9 @@ export function SetupPage() {
   });
   const check = handleSubmit((values) => {
     run(async () => {
-      setGithub(await api.post<SetupForm>('/setup', values));
+      const form = await api.post<SetupForm>('/setup', values);
+      sessionStorage.setItem(KEPT, JSON.stringify(form));
+      setGithub(form);
     });
   });
 

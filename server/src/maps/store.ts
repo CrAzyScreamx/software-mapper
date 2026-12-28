@@ -17,7 +17,7 @@ import { nearestIn } from './group.ts';
 import type { Grouping } from './group.ts';
 import type { Tx } from './spend.ts';
 
-type Old = { id: string; path: string; hash: string };
+type Old = { id: string; path: string; hash: string; misread: boolean };
 
 const languageOf = (path: string): string =>
   path.endsWith('.py') ? 'python' : /\.[cm]?tsx?$/.test(path) ? 'typescript' : 'javascript';
@@ -64,7 +64,7 @@ function findMoved(gone: Old[], added: FileFacts[]): Map<string, Old> {
 /** Replaces the facts of a repository. Files that stay keep their id, component and, if unchanged, their search data. */
 export async function saveFacts(tx: Tx, repositoryId: string, facts: Facts): Promise<void> {
   const old = await tx
-    .select({ id: files.id, path: files.path, hash: files.hash })
+    .select({ id: files.id, path: files.path, hash: files.hash, misread: files.misread })
     .from(files)
     .where(eq(files.repositoryId, repositoryId));
   const byPath = new Map(old.map((file) => [file.path, file]));
@@ -87,7 +87,7 @@ export async function saveFacts(tx: Tx, repositoryId: string, facts: Facts): Pro
       continue;
     }
     idOf.set(file.path, before.id);
-    if (before.hash === file.hash && before.path === file.path) continue;
+    if (before.hash === file.hash && before.path === file.path && before.misread === file.misread) continue;
     await tx
       .update(files)
       .set({

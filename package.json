@@ -9,6 +9,8 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter server --filter web dev",
+    "build": "pnpm --filter web build",
+    "start": "pnpm --filter server start",
     "lint": "eslint .",
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",

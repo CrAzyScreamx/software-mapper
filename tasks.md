@@ -14,11 +14,11 @@ Status: Pending, In progress, Done, Blocked.
 | 3. Reading code | A repository becomes facts, without Claude | 6 of 6 | Done |
 | 4. Building maps | Facts become an explained map, within the limits | 6 of 7 | In progress |
 | 5. Lookups | An agent asks a question and gets a useful answer | 6 of 6 | Done |
-| 6. Web app | Every chosen page, working with real data | 9 of 10 | In progress |
+| 6. Web app | Every chosen page, working with real data | 10 of 10 | Done |
 | 7. Staying up to date | Maps follow the main branch | 4 of 4 | Done |
-| 8. Review | Three review rounds and one QA round | 3 of 4 | In progress |
+| 8. Review | Three review rounds and one QA round | 4 of 4 | Done |
 | 9. Release | Someone else can install and trust it | 0 of 5 | Pending |
-| 10. Containers | The app and database start with one command | 0 of 1 | Pending |
+| 10. Containers | The app and database start with one command | 0 of 1 | In progress |
 
 ## 0. Proofs
 
@@ -95,7 +95,7 @@ Status: Pending, In progress, Done, Blocked.
 | 6.7 | Component page | Explanation, code, editing and the flag for changed code | Done |
 | 6.8 | Lookups page | Questions, exact answers and the No answer list | Done |
 | 6.9 | Settings page | Claude, agents, spending, GitHub and deleting a map | Done |
-| 6.10 | Screen check | Every page at 1280, 1920 and 2560 px, plus contrast and keyboard | In progress |
+| 6.10 | Screen check | Every page at 1280, 1920 and 2560 px, plus contrast and keyboard | Done |
 
 ## 7. Staying up to date
 
@@ -113,7 +113,7 @@ Status: Pending, In progress, Done, Blocked.
 | 8.1 | Review round 1 | Bugs and security in every part; fix what is confirmed | Done |
 | 8.2 | Review round 2 | How the parts work together, limits and failures; fix what is confirmed | Done |
 | 8.3 | Review round 3 | Fresh look at the fixes, simplicity and match with plan.md | Done |
-| 8.4 | QA round | Use the running app as the owner and as an agent, against the design | In progress |
+| 8.4 | QA round | Use the running app as the owner and as an agent, against the design | Done |
 
 ## 9. Release
 
@@ -129,4 +129,4 @@ Status: Pending, In progress, Done, Blocked.
 
 | # | Task | What it does | Status |
 |---|---|---|---|
-| 10.1 | Docker Compose | App and database start with one command, with health checks | Pending |
+| 10.1 | Docker Compose | App and database start with one command, with health checks | In progress |

@@ -22,6 +22,8 @@ export type ParsedFile = {
   hiddenNames: Set<string>[];
   /** Variables whose class is visible in the code: `user` in `const user = new User()`. */
   variableClasses: Map<string, string>;
+  /** `HonoBase` in `export { Hono as HonoBase }`, with the name it has in the file. */
+  renamed: Map<string, string>;
 };
 
 const JS_DEFINITIONS = `
@@ -37,6 +39,7 @@ const JS_DEFINITIONS = `
 (program (export_statement (lexical_declaration (variable_declarator name: (identifier) @name value: (call_expression arguments: (arguments . [(arrow_function) (function_expression)]))) @function)))
 (import_statement) @import
 (export_statement source: (string)) @import
+(export_statement !source (export_clause (export_specifier name: (_) @inside alias: _ @outside)))
 (call_expression function: (identifier) @call)
 (call_expression function: (member_expression object: [(identifier) (this)] @on property: (property_identifier) @call))
 (call_expression function: [(identifier) (import)] @loader arguments: (arguments . (string) @source))
@@ -89,7 +92,7 @@ async function loadReader(wasm: string, source: string, python: boolean): Promis
   const parser = new Parser();
   parser.setLanguage(language);
   const query = new Query(language, source);
-  return (code) => {
+  const read: Reader = (code) => {
     const tree = parser.parse(code);
     if (!tree) throw new Error('The parser gave no result.');
     try {
@@ -98,7 +101,23 @@ async function loadReader(wasm: string, source: string, python: boolean): Promis
       tree.delete();
     }
   };
+  if (python) return read;
+  return (code) => {
+    const first = read(code);
+    if (!first.misread) return first;
+    const second = read(inOlderWords(code));
+    return second.misread ? first : second;
+  };
 }
+
+/**
+ * Valid TypeScript that this parser doesn't know, in words that it does: `export type *`, and forms of a function
+ * type on lines of their own without a semicolon between them. Every character keeps its place.
+ */
+const inOlderWords = (code: string): string =>
+  code
+    .replaceAll('export type *', 'export      *')
+    .replace(/([^\n=(,|&:?>]|[^=]>)(\n[ \t]{0,40})[ \t](?=<[\w\n])/g, '$1$2;');
 
 let readers: Promise<{ ts: Reader; tsx: Reader; python: Reader }> | undefined;
 
@@ -121,6 +140,7 @@ const NOTHING: ParsedFile = {
   calls: [],
   hiddenNames: [],
   variableClasses: new Map(),
+  renamed: new Map(),
 };
 
 /** Reads one file. A file the parser can't handle comes back empty and marked, never as an error. */
@@ -205,7 +225,7 @@ function collect(matches: QueryMatch[], misread: boolean, python: boolean): Pars
         on: node.field ? `this.${node.field.text}` : (node.on?.text ?? null),
         symbol: at(node.call.startIndex),
       });
-    if (node.local) {
+    if (node.local && !inFunctionType(node.local)) {
       const owner = at(node.local.startIndex);
       const symbol = owner === null ? undefined : kept[owner];
       if (owner !== null && symbol && symbol.kind !== 'class' && symbol.start !== node.local.startIndex)
@@ -216,12 +236,18 @@ function collect(matches: QueryMatch[], misread: boolean, python: boolean): Pars
       classes.set(name, classes.has(name) && classes.get(name) !== node.of.text ? null : node.of.text);
     }
   }
+  const renamed = new Map(
+    found.flatMap(({ inside, outside }) => (inside && outside ? [[outside.text, inside.text]] : [])),
+  );
   const variableClasses = new Map(
     [...classes].filter((entry): entry is [string, string] => entry[1] !== null),
   );
   const symbols = kept.map(({ name, kind, startLine, endLine }) => ({ name, kind, startLine, endLine }));
-  return { misread, symbols, imports, calls, hiddenNames, variableClasses };
+  return { misread, symbols, imports, calls, hiddenNames, variableClasses, renamed };
 }
+
+/** `next` in `(next: () => void) => void` is only a word in a type. Nothing in the code is called that. */
+const inFunctionType = (name: Node): boolean => name.parent?.parent?.parent?.type === 'function_type';
 
 /** The names in `const x = require()` or `const { a, b: c } = require()`. */
 function requiredNames(pattern: string): { local: string; name: string }[] {

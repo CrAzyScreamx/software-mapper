@@ -228,3 +228,9 @@ test('a question never takes focus from its box, also when it leads back to an o
   }
   expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: box }));
 });
+
+test('a build that tries again by itself doesn’t ask the owner to do it', async () => {
+  const error = 'GitHub could not be reached. Try again in a moment.';
+  open('/repositories/docs-site/build', 'normal', build({ state: 'queued', error }));
+  await screen.findByText('GitHub could not be reached. Trying again.');
+});

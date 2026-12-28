@@ -40,8 +40,8 @@ export function GitHubSection({ github, repositories, onDeleted }: Props) {
         </Button>
       </Box>
       <Note>
-        Maps update after every push to main. If GitHub can’t reach this server, it checks every 15 minutes
-        instead.
+        Maps update after every push to a repository’s default branch. If GitHub can’t reach this server, it
+        checks every 15 minutes instead.
       </Note>
       <Box sx={{ maxWidth: '44rem' }}>
         {repositories.map((repository) => (

@@ -17,8 +17,8 @@ An open-source map of a codebase, made for coding agents. The owner connects Git
 | Maps | One repository per map, monorepos included. Repositories are never connected, in maps or lookups |
 | Facts | A parser reads the code. Claude only groups and explains, and never invents a connection |
 | Claude | `claude -p` with an API key or a subscription token. The app always shows which is in use |
-| Spending | Estimate before each build, a limit per build and a limit per month. A stopped build keeps its finished parts |
-| Updates | On push to main through a webhook. If GitHub can't reach the server, check every 15 minutes. After the owner stops an update, or it reaches its limit, pushes wait until the owner continues |
+| Spending | Estimate before each build, a limit per build and a limit per month. A stopped build keeps its finished parts. A build limit is at least $0.50, more than one step can cost, so Continue always gets further |
+| Updates | On push to the default branch through a webhook. If GitHub can't reach the server, check every 15 minutes. After the owner stops an update, or it reaches its limit, pushes wait until the owner continues |
 | Your edits | Survive rebuilds. If the code under an edit changes, the edit stays and is flagged |
 | Lookups | Search by names, connections and meaning. The model for meaning runs on the server |
 | License | MIT |

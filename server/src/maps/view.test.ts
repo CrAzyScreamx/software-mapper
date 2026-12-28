@@ -47,6 +47,18 @@ test('saving an edit does not wait for the search model', async () => {
   expect(await db.$count(chunks, eq(chunks.text, 'Zebra words.'))).toBe(1);
 });
 
+test('a file that a newer version reads better is no longer counted as misread', async () => {
+  const id = await newRepository();
+  const dir = await writeSample('shop');
+  await run(id, dir, await fakeClaude(good));
+  await db.update(files).set({ misread: true }).where(eq(files.path, 'apps/api/src/email/mailer.ts'));
+  expect((await readBuild(db, id)).misreadFiles).toBe(1);
+  const again = await fakeClaude(good);
+  await run(id, dir, again);
+  expect((await readBuild(db, id)).misreadFiles).toBe(0);
+  expect(await again.calls()).toEqual([]);
+});
+
 test('an update explains only what changed, and an edit is kept and flagged', async () => {
   const id = await newRepository();
   const dir = await writeSample('shop');

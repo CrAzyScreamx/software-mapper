@@ -6,13 +6,14 @@ import { builds, components, connections, files, symbols, systems } from '../db/
 import { isTest } from '../facts/read.ts';
 import type { Facts } from '../facts/read.ts';
 import { readApart } from '../facts/reader.ts';
-import { newestBuild } from '../jobs/queue.ts';
-import { indexComponent, indexFiles } from '../lookups/index.ts';
+import { newestBuild, NoRetry } from '../jobs/queue.ts';
+import { embedMissing, saveChunks, saveTexts } from '../lookups/index.ts';
+import { getClaudeAccess } from '../settings/service.ts';
 import { ask, makeAsker } from './ask.ts';
 import type { Asker } from './ask.ts';
 import { explainAnswer, explainRequest, NO_EXPLANATION, pickFiles } from './explain.ts';
 import type { ExplainInput } from './explain.ts';
-import { checkGrouping, groupAnswer, groupRequest, makeUnits } from './group.ts';
+import { checkGrouping, groupAnswer, groupRequest, makeUnits, shortPath } from './group.ts';
 import type { Grouping } from './group.ts';
 import { readLinks, readOutside } from './links.ts';
 import { LimitReached, settleLost } from './spend.ts';
@@ -31,7 +32,7 @@ export type BuildInput = {
 const AT_ONCE = 3;
 const READ = 10;
 const GROUPED = 15;
-const INDEXED = 30;
+const EXPLAINED = 70;
 
 type Progress = Partial<
   Pick<
@@ -101,11 +102,18 @@ async function build({ db, repositoryId, dir, commit, signal, claude = CLAUDE }:
       await group(asker, repositoryId, facts);
     }
     await update({ state: 'explaining', percent: GROUPED });
-    await indexFiles(db, repositoryId, signal, (share) =>
-      update({ percent: Math.round(GROUPED + (INDEXED - GROUPED) * share) }),
-    );
-    await indexMissing(db, repositoryId, signal);
+    // Names and text come first, so lookups work while the rest goes on. Reading the meaning can take an hour.
+    await saveChunks(db, repositoryId, signal);
+    await saveMissingTexts(db, repositoryId, signal);
     await explainAll(asker, repositoryId, update);
+    await update({ state: 'indexing', percent: EXPLAINED, minutesLeft: null });
+    const started = Date.now();
+    await embedMissing(db, { repositoryId }, signal, (done, all) =>
+      update({
+        percent: Math.round(EXPLAINED + (99 - EXPLAINED) * (done / all)),
+        minutesLeft: minutesLeft(started, done, all - done),
+      }),
+    );
     await update({ state: 'done', percent: 100, minutesLeft: null, finishedAt: new Date() });
   } catch (error) {
     if (!(error instanceof LimitReached)) throw error;
@@ -119,12 +127,19 @@ async function build({ db, repositoryId, dir, commit, signal, claude = CLAUDE }:
   }
 }
 
+const minutesLeft = (started: number, done: number, left: number): number =>
+  Math.ceil(((Date.now() - started) / done) * (left / 60_000));
+
 async function group(asker: Asker, repositoryId: string, facts: Facts): Promise<void> {
   const units = makeUnits(facts.files);
   const only = units[0];
   if (units.length === 1 && only) {
     const alone: Grouping = [
-      { name: 'Code', explanation: 'All code of this repository.', components: [{ name: only.path, units }] },
+      {
+        name: 'Code',
+        explanation: 'All code of this repository.',
+        components: [{ name: shortPath(only.path, 60), units }],
+      },
     ];
     await asker.db.transaction(async (tx) => {
       await saveGrouping(tx, repositoryId, alone);
@@ -143,11 +158,12 @@ async function group(asker: Asker, repositoryId: string, facts: Facts): Promise<
     await saveGrouping(tx, repositoryId, grouping);
     await refreshComponents(tx, repositoryId);
   });
-  if (!done) throw new Error('Claude gave no usable grouping for this repository.');
+  // Every try is paid for, so only the owner may ask for more.
+  if (!done) throw new NoRetry('Claude gave no usable grouping for this repository.');
 }
 
-/** After a crash between saving an explanation and indexing it. */
-async function indexMissing(db: Db, repositoryId: string, signal: AbortSignal): Promise<void> {
+/** After a crash between saving an explanation and making it searchable. */
+async function saveMissingTexts(db: Db, repositoryId: string, signal: AbortSignal): Promise<void> {
   const rows = await db
     .select({ id: components.id })
     .from(components)
@@ -160,7 +176,7 @@ async function indexMissing(db: Db, repositoryId: string, signal: AbortSignal): 
     );
   for (const { id } of rows) {
     signal.throwIfAborted();
-    await indexComponent(db, id);
+    await saveTexts(db, id);
   }
 }
 
@@ -200,10 +216,9 @@ async function explainAll(
         await explain(asker, repositoryId, next.id, next.codeHash);
         finished++;
         const left = rows.length - finished;
-        const minutes = Math.ceil(((Date.now() - started) / finished) * (left / 60_000));
         await update({
-          percent: Math.round(INDEXED + (99 - INDEXED) * (1 - left / total)),
-          minutesLeft: minutes,
+          percent: Math.round(GROUPED + (EXPLAINED - GROUPED) * (1 - left / total)),
+          minutesLeft: minutesLeft(started, finished, left),
         });
       } catch (error) {
         if (error instanceof LimitReached && active > 1 && problem === undefined) {
@@ -215,11 +230,17 @@ async function explainAll(
       }
     }
   };
+  const code = rows.filter((row) => withCode.has(row.id));
+  const tests = rows.filter((row) => !withCode.has(row.id));
+  // Only an answer says how much of the weekly use is gone, so without one the first call is made alone.
+  const [build] = await db
+    .select({ weeklyUse: builds.weeklyUse })
+    .from(builds)
+    .where(eq(builds.id, asker.buildId));
+  const unknown = build?.weeklyUse == null && (await getClaudeAccess(db))?.access === 'subscription';
+  const first = unknown ? (code.length > 0 ? code : tests).splice(0, 1) : [];
   // Tests start only when all other components are done: started together, they could take the last money first.
-  for (const waiting of [
-    rows.filter((row) => withCode.has(row.id)),
-    rows.filter((row) => !withCode.has(row.id)),
-  ]) {
+  for (const waiting of [first, code, tests]) {
     if (problem !== undefined) break;
     active = Math.min(AT_ONCE, waiting.length);
     await Promise.all(
@@ -268,7 +289,7 @@ async function explain(
       })
       .where(eq(components.id, componentId));
   }
-  await indexComponent(db, componentId);
+  await saveTexts(db, componentId);
 }
 
 async function readForExplaining(

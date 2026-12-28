@@ -44,7 +44,7 @@ All under `/api`, JSON, signed-in owner only unless marked open. Errors are `Api
 | POST `/auth/signout` | | 204 |
 | GET `/repositories` | | `Repository[]` |
 | GET `/repositories/available` | | `AvailableRepository[]`, sizes guessed from GitHub's language totals |
-| GET `/repositories/available/:githubId/estimate` | | `Estimate`, from a real copy |
+| GET `/repositories/available/:githubId/estimate` | | `EstimateAnswer`, from a real copy, kept for a while per commit |
 | POST `/repositories` | `StartBuild` | 201 `Repository` |
 | DELETE `/repositories/:id` | | 204 |
 | POST `/repositories/:id/token` | | `AgentCommand`; the only time the token is readable |
@@ -53,6 +53,7 @@ All under `/api`, JSON, signed-in owner only unless marked open. Errors are `Api
 | GET `/repositories/:id/map` | | `CodeMap` |
 | GET `/repositories/:id/search?q=` | | `SearchHit`; not saved as a lookup |
 | GET `/repositories/:id/components/:componentId` | | `ComponentDetail` |
+| GET `/repositories/:id/components/:componentId/files?q=&after=` | | `FilePage`, `q` filters by path |
 | PUT `/repositories/:id/components/:componentId/explanation` | `SaveExplanation` | `Explanation` |
 | POST `/repositories/:id/components/:componentId/explanation/keep` or `/use-claude` | `KeepExplanation` for keep | `Explanation` |
 | GET `/repositories/:id/lookups` | | `Lookup[]`, newest first, at most 200 |

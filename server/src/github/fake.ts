@@ -56,11 +56,13 @@ export async function createFakeGitHub(
   const root = mkdtempSync(join(tmpdir(), 'fake-github-'));
   const names = Object.keys(folders);
   const workOf = (name: string) => join(root, `${name}.git`);
-  const git = (name: string, ...args: string[]) =>
+  const gitWith = (input: string, name: string, ...args: string[]) =>
     execFileSync('git', ['-C', workOf(name), '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
       encoding: 'utf8',
       stdio: 'pipe',
+      input,
     }).trim();
+  const git = (name: string, ...args: string[]) => gitWith('', name, ...args);
   const save = (name: string, message: string): string => {
     git(name, 'add', '-A');
     git(name, 'commit', '-q', '-m', message);
@@ -94,6 +96,22 @@ export async function createFakeGitHub(
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, text);
       return save(name, path);
+    },
+    /** Puts `file` on the main branch ten times in each of ten folders, `levels` deep. Without a file, only folders. */
+    commitTree(levels: number, file: string | null, name = 'ada/shop'): void {
+      const ten = (line: string) =>
+        gitWith(
+          Array(10)
+            .fill(line)
+            .map((one, i) => `${one}\tn${i}\n`)
+            .join(''),
+          name,
+          'mktree',
+        );
+      let tree = gitWith('', name, 'mktree');
+      if (file !== null) tree = ten(`100644 blob ${gitWith(file, name, 'hash-object', '-w', '--stdin')}`);
+      for (let level = 0; level < levels; level++) tree = ten(`040000 tree ${tree}`);
+      git(name, 'update-ref', 'refs/heads/main', git(name, 'commit-tree', '-m', 'Tree', tree));
     },
     /** What GitHub sends to the webhook for the newest commit. */
     pushOf(name = 'ada/shop'): Push {

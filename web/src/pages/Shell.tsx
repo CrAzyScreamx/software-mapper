@@ -4,6 +4,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import type { Repository } from 'shared/api';
 import { LoadFailed, Loading } from '../components/PageState.tsx';
 import { Sidebar } from '../components/Sidebar.tsx';
+import { SkipLink } from '../components/SkipLink.tsx';
 import { useApi } from '../hooks/useApi.ts';
 import type { ShellContext } from '../hooks/useShell.ts';
 
@@ -23,10 +24,14 @@ export function Shell() {
   }, [pathname]);
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: '15rem minmax(0, 1fr)', minHeight: '100vh' }}>
+      <SkipLink to="main" style={{ left: '.6rem', top: '.6rem' }}>
+        Skip to content
+      </SkipLink>
       <Sidebar repositories={repositories ?? []} />
       <Box
         component="main"
         ref={main}
+        id="main"
         tabIndex={-1}
         sx={{ minWidth: 0, '&:focus-visible': { outline: 'none' } }}
       >

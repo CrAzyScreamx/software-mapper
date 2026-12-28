@@ -2,72 +2,25 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
-import type { ComponentDetail, FileDetail } from 'shared/api';
-import { Code } from '../components/Code.tsx';
+import type { ComponentDetail } from 'shared/api';
 import { Connections, Fact } from '../components/Connections.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
 import { LoadFailed, Loading, RepositoryNotFound } from '../components/PageState.tsx';
 import { ExplanationPanel } from '../features/component/ExplanationPanel.tsx';
+import { Files } from '../features/component/Files.tsx';
 import { useApi } from '../hooks/useApi.ts';
 import { useRepository, versionOf } from '../hooks/useShell.ts';
-import { count, number, shortNames } from '../lib/format.ts';
+import { count, number } from '../lib/format.ts';
 import { color } from '../lib/palette.ts';
 import { apiPath, paths } from '../lib/paths.ts';
-import { mono } from '../theme.ts';
-
-const FIRST_FILES = 20;
-/** For what appears in place of the button that was just used. */
-const focus = (element: HTMLElement | null) => element?.focus();
-
-function Files({ files }: { files: FileDetail[] }) {
-  const [showAll, setShowAll] = useState(false);
-  const names = shortNames(files.map(({ path }) => path));
-  if (files.length === 0)
-    return <Typography sx={{ color: color.light }}>This component has no files.</Typography>;
-  return (
-    <>
-      {(showAll ? files : files.slice(0, FIRST_FILES)).map((file, i) => (
-        <Box component="section" key={file.id} sx={{ mb: '1.8rem' }}>
-          <Box sx={{ display: 'flex', alignItems: 'baseline', gap: '1rem' }}>
-            <Typography
-              component="h2"
-              title={file.path}
-              {...(showAll && i === FIRST_FILES && { tabIndex: -1, ref: focus })}
-              sx={{ fontFamily: mono, fontSize: '1rem', minWidth: 0, overflowWrap: 'anywhere' }}
-            >
-              {names[i]}
-            </Typography>
-            <Box component="span" sx={{ ml: 'auto', flex: 'none', color: color.light }}>
-              {number(file.lines)} lines
-            </Box>
-          </Box>
-          <Typography sx={{ mt: '.2rem', color: color.light, overflowWrap: 'anywhere' }}>
-            {file.explanation}
-          </Typography>
-          {file.snippet && <Code snippet={file.snippet} sx={{ mt: '.6rem' }} />}
-        </Box>
-      ))}
-      {!showAll && files.length > FIRST_FILES && (
-        <Button
-          variant="outlined"
-          onClick={() => {
-            setShowAll(true);
-          }}
-        >
-          Show all {number(files.length)} files
-        </Button>
-      )}
-    </>
-  );
-}
 
 export function ComponentPage() {
   const { repositoryId, repository } = useRepository();
   const { componentId = '' } = useParams();
   const path = apiPath(repositoryId, `/components/${encodeURIComponent(componentId)}`);
-  const { data, error, reload, setData } = useApi<ComponentDetail>(path, undefined, versionOf(repository));
+  const version = versionOf(repository);
+  const { data, error, reload, setData } = useApi<ComponentDetail>(path, undefined, version);
   if (!repository) return <RepositoryNotFound />;
   if (!data)
     return (
@@ -141,7 +94,7 @@ export function ComponentPage() {
             key={data.id}
             path={`${path}/explanation`}
             explanation={data.explanation}
-            gone={data.files.length === 0}
+            gone={data.fileCount === 0}
             onChange={(explanation) => {
               setData((old) => ({ ...old, explanation }));
             }}
@@ -154,7 +107,7 @@ export function ComponentPage() {
               </Fact>
             )}
             <Fact label="Size" width="6rem">
-              {number(data.lines)} lines in {count(data.files.length, 'file')}
+              {number(data.lines)} lines in {count(data.fileCount, 'file')}
             </Fact>
           </Box>
         </Box>
@@ -166,7 +119,13 @@ export function ComponentPage() {
             background: color.zone,
           }}
         >
-          <Files key={data.id} files={data.files} />
+          <Files
+            key={data.id}
+            path={`${path}/files`}
+            first={data.files}
+            count={data.fileCount}
+            version={version}
+          />
         </Box>
       </Box>
     </Box>

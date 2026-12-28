@@ -4,11 +4,15 @@ import { api, messageOf } from '../lib/api.ts';
 type Answer<T> = { path: string | null; data?: T | undefined; error?: string | undefined };
 
 /**
- * Reads one address. `poll` gives the wait before the next read, or null to stop reading.
+ * Reads one address. `poll` gives the wait before the next read, or null to stop reading. `error` is that of the last read.
  * When `version` changes it reads again, and shows the old answer until the new one is there.
  * `setData` changes the answer of the address it was made for, never that of a page opened since.
  */
-export function useApi<T>(path: string | null, poll?: (data: T) => number | null, version?: string) {
+export function useApi<T>(
+  path: string | null,
+  poll?: (data: T, error?: string) => number | null,
+  version?: string,
+) {
   const [answer, setAnswer] = useState<Answer<T>>({ path: null });
   const [round, setRound] = useState(0);
   const reload = useCallback(() => {
@@ -59,7 +63,7 @@ export function useApi<T>(path: string | null, poll?: (data: T) => number | null
   }, [path, round, version]);
 
   const current: Answer<T> = answer.path === path ? answer : { path };
-  const wait = poll && current.data !== undefined ? poll(current.data) : null;
+  const wait = poll && current.data !== undefined ? poll(current.data, current.error) : null;
   useEffect(() => {
     if (wait === null) return;
     const timer = setTimeout(reload, wait);

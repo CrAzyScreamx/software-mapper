@@ -6,7 +6,8 @@ import { createAgentToken } from '../auth/agent-token.ts';
 import type { Db } from '../db/client.ts';
 import { env } from '../env.ts';
 import { validate } from '../validate.ts';
-import { deleteMap, estimate, readAvailable, readRepositories, startMap } from './service.ts';
+import { readEstimate } from './estimate.ts';
+import { deleteMap, readAvailable, readRepositories, startMap } from './service.ts';
 
 const githubId = z.coerce.number().int().positive();
 const LIMIT = 'The limit must be more than $0 and at most $100,000.';
@@ -17,7 +18,7 @@ export const repositoryRoutes = (db: Db) =>
     .get('/', async (c) => c.json(await readRepositories(db)))
     .get('/available', async (c) => c.json(await readAvailable(db)))
     .get('/available/:githubId/estimate', validate('param', z.object({ githubId })), async (c) =>
-      c.json(await estimate(db, c.req.valid('param').githubId)),
+      c.json(await readEstimate(db, c.req.valid('param').githubId)),
     )
     .post(
       '/',

@@ -12,41 +12,68 @@ type Use = { from: string; to: string; weight: number };
 
 const MOST = 8;
 const MAX_UNITS = 200;
+/** For all paths together, which keeps the request under 15,000 tokens. */
+const PATH_CHARACTERS = 30_000;
 const FILES_AS_UNITS = 60;
 export const GROUP_OUTPUT = 8000;
+
+/** The end of a path says most, so that is what stays. */
+export const shortPath = (path: string, most: number): string =>
+  path.length <= most ? path : `…${path.slice(1 - most).toWellFormed()}`;
 
 const folderOf = (path: string): string => posix.dirname(path);
 
 export function makeUnits(files: GroupFile[]): Unit[] {
   if (files.length <= FILES_AS_UNITS) return files.map(({ path, lines }) => ({ path, lines, files: [path] }));
   const total = files.reduce((sum, file) => sum + file.lines, 0);
-  const folders = new Map<string, Unit>();
+  type Folder = Unit & { made: number };
+  const folders = new Map<string, Folder>();
+  let made = 0;
   const subfolders = new Map<string, number>();
   const count = (path: string, change: number): void => {
     subfolders.set(folderOf(path), (subfolders.get(folderOf(path)) ?? 0) + change);
   };
-  const add = (path: string, lines: number, paths: string[]): void => {
+  const add = (path: string, lines: number, paths: string[]): Folder => {
     let unit = folders.get(path);
     if (!unit) {
-      unit = { path, lines: 0, files: [] };
+      unit = { path, lines: 0, files: [], made: made++ };
       folders.set(path, unit);
       if (path !== '.') count(path, 1);
     }
     unit.lines += lines;
     for (const file of paths) unit.files.push(file);
+    return unit;
   };
   for (const { path, lines } of files) add(folderOf(path), lines, [path]);
 
   // Fold the smallest folders without subfolders into their parents until the list is short enough to send.
+  // The list is kept in order, smallest last: looking through all folders each time takes minutes for many.
+  type Entry = { unit: Folder; lines: number };
+  const order = (a: Entry, b: Entry): number => b.lines - a.lines || b.unit.made - a.unit.made;
+  const canFold = (unit: Folder): boolean => unit.path !== '.' && !subfolders.get(unit.path);
+  const waiting = [...folders.values()]
+    .filter(canFold)
+    .map((unit) => ({ unit, lines: unit.lines }))
+    .sort(order);
   while (folders.size > MAX_UNITS) {
-    let smallest: Unit | undefined;
-    for (const unit of folders.values())
-      if (unit.path !== '.' && !subfolders.get(unit.path) && unit.lines < (smallest?.lines ?? Infinity))
-        smallest = unit;
-    if (!smallest) break;
-    folders.delete(smallest.path);
-    count(smallest.path, -1);
-    add(folderOf(smallest.path), smallest.lines, smallest.files);
+    const next = waiting.pop();
+    if (!next) break;
+    const { unit, lines } = next;
+    // A folder that changed since then was put in the list again.
+    if (folders.get(unit.path) !== unit || unit.lines !== lines || !canFold(unit)) continue;
+    folders.delete(unit.path);
+    count(unit.path, -1);
+    const parent = add(folderOf(unit.path), lines, unit.files);
+    if (!canFold(parent)) continue;
+    const entry = { unit: parent, lines: parent.lines };
+    let [from, to] = [0, waiting.length];
+    while (from < to) {
+      const middle = (from + to) >>> 1;
+      const other = waiting[middle];
+      if (other && order(other, entry) <= 0) from = middle + 1;
+      else to = middle;
+    }
+    waiting.splice(from, 0, entry);
   }
 
   const linesOf = new Map(files.map((file) => [file.path, file.lines]));
@@ -55,12 +82,14 @@ export function makeUnits(files: GroupFile[]): Unit[] {
       // A folder that holds most of the code says little, so its files are sorted one by one.
       unit.lines > total / 4 && unit.files.length > 1 && unit.files.length <= FILES_AS_UNITS
         ? unit.files.map((path) => ({ path, lines: linesOf.get(path) ?? 0, files: [path] }))
-        : [unit],
+        : [{ path: unit.path, lines: unit.lines, files: unit.files }],
     )
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
-const name = z.string().trim().min(1).max(60);
+const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ');
+/** Agents read names outside the code block, so a name must not hold lines of its own. */
+const name = z.string().transform(oneLine).pipe(z.string().trim().min(1).max(60));
 export const groupAnswer = z.object({
   systems: z
     .array(
@@ -119,9 +148,15 @@ export function groupRequest(units: Unit[], uses: Use[]): ClaudeRequest {
     if (a === undefined || b === undefined || a === b || isTest(from)) continue;
     weights[a]?.set(b, (weights[a].get(b) ?? 0) + weight);
   }
+  const longest = Math.min(150, Math.floor(PATH_CHARACTERS / units.length));
   const rows = units.map((unit, id) => {
     const strongest = [...(weights[id] ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 4);
-    return { id, path: unit.path, lines: unit.lines, uses: strongest.map(([other]) => other).join(' ') };
+    return {
+      id,
+      path: shortPath(unit.path, longest),
+      lines: unit.lines,
+      uses: strongest.map(([other]) => other).join(' '),
+    };
   });
   return {
     instructions: INSTRUCTIONS,
@@ -131,19 +166,22 @@ export function groupRequest(units: Unit[], uses: Use[]): ClaudeRequest {
   };
 }
 
-/** The part most like a path: in the same folder, or in the nearest folder above. */
-export function nearestBy<Item>(
-  path: string,
+/** Finds the first item in the same folder as a path, or in the nearest folder above. */
+export function nearestIn<Item>(
   items: Item[],
   pathOf: (item: Item) => string,
-): Item | undefined {
-  for (let folder = folderOf(path); ; folder = folderOf(folder)) {
-    const found = items.filter(
-      (item) => folder === '.' || pathOf(item).startsWith(`${folder}/`) || pathOf(item) === folder,
-    );
-    if (found.length > 0) return found[0];
-    if (folder === '.') return undefined;
-  }
+): (path: string) => Item | undefined {
+  const first = new Map<string, Item>();
+  for (const item of items)
+    // A folder that has an item already gave it to the folders above too.
+    for (let at = pathOf(item); at !== '.' && !first.has(at); at = folderOf(at)) first.set(at, item);
+  return (path) => {
+    for (let folder = folderOf(path); folder !== '.'; folder = folderOf(folder)) {
+      const found = first.get(folder);
+      if (found) return found;
+    }
+    return items[0];
+  };
 }
 
 /**
@@ -174,6 +212,7 @@ export function checkGrouping(answer: z.infer<typeof groupAnswer>, units: Unit[]
   const placed = grouping.flatMap((system) =>
     system.components.flatMap((component) => component.units.map((unit) => ({ component, path: unit.path }))),
   );
-  for (const unit of left.values()) nearestBy(unit.path, placed, (p) => p.path)?.component.units.push(unit);
+  const nearest = nearestIn(placed, (p) => p.path);
+  for (const unit of left.values()) nearest(unit.path)?.component.units.push(unit);
   return grouping.filter((system) => system.components.length > 0);
 }

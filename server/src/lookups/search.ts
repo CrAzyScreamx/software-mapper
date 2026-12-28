@@ -21,6 +21,11 @@ const WEIGHT = { meaning: 1, text: 0.5, name: 0.5, neighbor: 0.1, test: 0.6 };
  */
 const SHARED_WORDS = 0.15;
 const MATCH = 0.68;
+/**
+ * The share of the question's words that is a match by itself. Until a repository is indexed there is nothing else to
+ * go by.
+ */
+const MATCH_BY_WORDS = 0.6;
 
 type Row = {
   id: string;
@@ -30,7 +35,8 @@ type Row = {
   startLine: number | null;
   names: string;
   text: string;
-  similarity: number;
+  /** Null until the meaning of this text was read. */
+  similarity: number | null;
   rank: number;
 };
 
@@ -45,7 +51,9 @@ async function readCandidates(
   repositoryId: string,
   question: string,
 ): Promise<{ rows: Row[]; wordsAsked: number; found: Map<string, number> }> {
-  const similarity = sql<number>`1 - (${cosineDistance(chunks.embedding, await embedQuestion(question))})`;
+  const similarity = sql<
+    number | null
+  >`1 - (${cosineDistance(chunks.embedding, await embedQuestion(question))})`;
   // Any word may match; Postgres itself splits the question, so nothing in it can act as a search command.
   const asked = `${question} ${codeNames(question).map(words).join(' ')}`;
   const query = sql`replace(plainto_tsquery('english', ${asked})::text, '&', '|')::tsquery`;
@@ -109,7 +117,7 @@ export async function search(db: Db, repositoryId: string, question: string): Pr
     const named = asked.some(
       (name) => names.includes(` ${name} `) || names.includes(`/${name} `) || names.includes(`.${name} `),
     );
-    const meaning = Math.max(0, (row.similarity - UNRELATED) / (1 - UNRELATED));
+    const meaning = Math.max(0, ((row.similarity ?? 0) - UNRELATED) / (1 - UNRELATED));
     const share = wordsAsked > 0 ? (found.get(row.id) ?? 0) / wordsAsked : 0;
     const score =
       WEIGHT.meaning * meaning +
@@ -151,9 +159,10 @@ export async function search(db: Db, repositoryId: string, question: string): Pr
   if (!component) return { match: null, closest: null };
 
   const code = best.own.filter((row) => !(row.path && isTest(row.path)));
-  const closeness = Math.max(...code.map((row) => row.similarity), 0);
+  const closeness = Math.max(...code.map((row) => row.similarity ?? 0), 0);
   const share = Math.max(...code.map((row) => row.share), 0);
-  const matched = best.own.some((row) => row.named) || closeness + SHARED_WORDS * share >= MATCH;
+  const byWords = code.some((row) => row.similarity === null && row.share >= MATCH_BY_WORDS);
+  const matched = best.own.some((row) => row.named) || byWords || closeness + SHARED_WORDS * share >= MATCH;
   if (!matched) return { match: null, closest: { componentId: best.componentId, name: component.name } };
   return {
     match: {

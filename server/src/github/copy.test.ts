@@ -98,6 +98,33 @@ test('a repository without commits is refused with a clear reason', async () => 
   });
 });
 
+test("the repository's own settings can't make its files larger than what was counted", async () => {
+  vi.mocked(childProcess.spawn).mockReset();
+  github.commit('.gitattributes', '* text eol=crlf\n');
+  const text = await copyRepository(db, shop, never, ({ dir }) =>
+    Promise.resolve(readFileSync(join(dir, 'index.ts'), 'utf8')),
+  );
+  expect(text).toBe('export const one = 1;\n');
+});
+
+// Last for this repository, because these replace its main branch.
+test.each([
+  ['files', 5, 'x'],
+  ['bytes', 1, 'x'.repeat(30 * 1024 * 1024)],
+  ['empty folders', 6, null],
+])('a small push that unpacks to too many %s is refused before it is written', async (_, levels, file) => {
+  github.commitTree(levels, file);
+  vi.mocked(childProcess.spawn).mockReset();
+  const use = vi.fn(() => Promise.resolve());
+  await expect(copyRepository(db, shop, never, use)).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringContaining('too large') as string,
+  });
+  expect(use).not.toHaveBeenCalled();
+  const commands = vi.mocked(childProcess.spawn).mock.calls.map((call) => call[1]);
+  expect(commands.some((args) => args.includes('checkout'))).toBe(false);
+});
+
 test('refuses another repository that took over the name', async () => {
   const other = copyRepository(db, { ...shop, githubId: 2 }, never, () => Promise.resolve());
   await expect(other).rejects.toThrow('another repository');

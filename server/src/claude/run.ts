@@ -10,9 +10,16 @@ export type ClaudeCommand = { file: string; args: string[]; env?: Record<string,
 export const CLAUDE: ClaudeCommand = { file: 'claude', args: [] };
 
 export type ClaudeRequest = { instructions: string; input: string; schema: object; maxOutput: number };
+
+/**
+ * Claude Code reacts to some words in the input: it repeats what follows an `@` outside the input, as if it came from
+ * the owner, and `ultrathink` asks for more thinking. Repository text must stay plain data, so these are broken up.
+ */
+const plain = (input: string): string => input.replace(/@(?=\S)/g, '@ ').replace(/ultra(?=think)/gi, '$& ');
+
 /** Everything of ours that is billed as input. */
 export const sentText = ({ instructions, input, schema }: ClaudeRequest): string =>
-  instructions + input + JSON.stringify(schema);
+  instructions + plain(input) + JSON.stringify(schema);
 
 export type ClaudeAnswer = {
   /**
@@ -67,7 +74,7 @@ function readLines(text: string): Line[] {
   });
 }
 
-export function readAnswer(output: string): ClaudeAnswer {
+export function readAnswer(output: string, access: ClaudeAccess): ClaudeAnswer {
   const lines = readLines(output);
   const limits = lines.flatMap((line) =>
     line.type === 'rate_limit_event' && line.rate_limit_info ? [line.rate_limit_info] : [],
@@ -107,12 +114,10 @@ export function readAnswer(output: string): ClaudeAnswer {
     /not logged in|\/login|invalid api key|authentication/i.test(problem)
   )
     return answer('refused');
-  if (
-    status === 429 ||
-    limits.some((limit) => limit.status === 'rejected') ||
-    /usage limit|credit balance|hit your limit/i.test(problem)
-  )
-    return answer('usedUp');
+  // With an API key, 429 only means too many calls this minute. Trying again later helps.
+  const planUsedUp =
+    access === 'subscription' && (status === 429 || limits.some((limit) => limit.status === 'rejected'));
+  if (planUsedUp || /usage limit|credit balance|hit your limit/i.test(problem)) return answer('usedUp');
   if (last.is_error && (status || last.subtype === 'success' || last.subtype === 'error_during_execution'))
     return answer('failed');
   return answer('unusable');
@@ -221,8 +226,8 @@ export async function runClaude(
   flags.push('--system-prompt', request.instructions, '--json-schema', JSON.stringify(request.schema));
   const stop = AbortSignal.any([AbortSignal.timeout(TIME_LIMIT), ...(signal ? [signal] : [])]);
   try {
-    const output = await start(command, flags, { cwd: work, env, signal: stop, input: request.input });
-    const answer = readAnswer(output);
+    const output = await start(command, flags, { cwd: work, env, signal: stop, input: plain(request.input) });
+    const answer = readAnswer(output, credential.access);
     // An error text could repeat the credential.
     return { ...answer, message: answer.message.replaceAll(credential.value, '[hidden]').slice(0, 300) };
   } finally {

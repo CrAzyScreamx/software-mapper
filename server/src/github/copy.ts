@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../db/client.ts';
@@ -8,6 +8,9 @@ import { codeToken, readRepository, type GitHubRepository } from './app.ts';
 
 const COPIES = resolve(env.DATA_DIR, 'copies');
 const TIMEOUT_MS = 15 * 60_000;
+/** Git stores equal files and folders once, so a tiny push can unpack to any size. */
+const MAX_BYTES = 2 * 1024 ** 3;
+const MAX_ENTRIES = 200_000;
 /** What git itself needs. Nothing else from our environment reaches it. */
 const PASSED_ON = [
   'PATH',
@@ -40,19 +43,59 @@ export async function copyRepository<Result>(
   try {
     const url = `${env.GITHUB_URL}/${repository.name}.git`;
     await git(
-      ['clone', '--quiet', '--depth=1', '--single-branch', '--no-tags', '--template=', '--', url, dir],
+      [
+        'clone',
+        '--quiet',
+        '--depth=1',
+        '--single-branch',
+        '--no-tags',
+        '--no-checkout',
+        '--template=',
+        '--',
+        url,
+        dir,
+      ],
       token,
       signal,
     );
     const commit = await git(['-C', dir, 'rev-parse', 'HEAD'], null, signal).catch(() => {
       throw new HTTPException(409, { message: 'This repository has no code yet.' });
     });
-    await rm(join(dir, '.git'), { recursive: true, force: true });
+    await checkSize(dir, signal);
+    // These win over the repository's own .gitattributes, which could make files larger than what was counted.
+    await mkdir(join(dir, '.git', 'info'), { recursive: true });
+    await writeFile(
+      join(dir, '.git', 'info', 'attributes'),
+      '* -text -eol -ident -filter -working-tree-encoding\n',
+    );
+    await git(['-C', dir, 'checkout', '--quiet', '--force', 'HEAD'], null, signal);
+    await remove(join(dir, '.git'));
     return await use({ dir, commit: commit.trim(), repository });
   } finally {
-    // Windows can hold files for a moment after git ends.
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await remove(dir);
   }
+}
+
+/** Windows can hold files for a moment after git ends. */
+const remove = (path: string): Promise<void> =>
+  rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+
+/** Counts while git is still listing, because the list itself can be endless. Folders count too. */
+async function checkSize(dir: string, signal: AbortSignal): Promise<void> {
+  let bytes = 0;
+  let entries = 0;
+  let rest = '';
+  await git(['-C', dir, 'ls-tree', '-r', '-t', '--format=%(objectsize)', 'HEAD'], null, signal, (text) => {
+    const lines = (rest + text).split('\n');
+    rest = lines.pop() ?? '';
+    entries += lines.length;
+    // Folders have "-" for a size.
+    for (const line of lines) bytes += Number.parseInt(line, 10) || 0;
+    if (bytes > MAX_BYTES || entries > MAX_ENTRIES)
+      throw new HTTPException(409, {
+        message: 'This repository is too large to map: more than 2 GB, or 200,000 files and folders.',
+      });
+  });
 }
 
 /** Copies left behind by a crash. Call it at start, before any copy is made. */
@@ -99,17 +142,30 @@ function gitEnv(token: string | null): Record<string, string> {
   };
 }
 
-async function git(args: string[], token: string | null, signal: AbortSignal): Promise<string> {
+/** With `read`, the output goes there piece by piece. An error thrown by it ends git, and is passed on. */
+async function git(
+  args: string[],
+  token: string | null,
+  signal: AbortSignal,
+  read?: (text: string) => void,
+): Promise<string> {
   signal.throwIfAborted();
+  const refused = new AbortController();
   const child = spawn('git', args, {
     env: gitEnv(token),
     stdio: ['ignore', 'pipe', 'ignore'],
-    signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    signal: AbortSignal.any([signal, refused.signal, AbortSignal.timeout(TIMEOUT_MS)]),
     windowsHide: true,
   });
   let output = '';
   child.stdout.setEncoding('utf8').on('data', (text: string) => {
-    output += text;
+    if (read === undefined) output += text;
+    else if (!refused.signal.aborted)
+      try {
+        read(text);
+      } catch (error) {
+        refused.abort(error);
+      }
   });
   const code = await new Promise<number | null>((done, reject) => {
     child.on('error', (error) => {
@@ -119,6 +175,7 @@ async function git(args: string[], token: string | null, signal: AbortSignal): P
     child.on('close', done);
   });
   signal.throwIfAborted();
+  refused.signal.throwIfAborted();
   // Git's own message is left out: it can repeat what the server sent.
   if (code !== 0) throw new HTTPException(502, { message: 'The code could not be copied from GitHub.' });
   return output;

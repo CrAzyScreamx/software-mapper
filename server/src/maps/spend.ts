@@ -18,6 +18,8 @@ export async function reserve(db: Db, buildId: string, highest: number): Promise
   return db.transaction(async (tx) => {
     const [build] = await tx.select().from(builds).where(eq(builds.id, buildId)).for('update');
     if (!build) return 'This build no longer exists.';
+    // Stop may be pressed after the last look at the signal, and nothing may be paid for after it.
+    if (build.state === 'stopped') throw new Error('This build was stopped.');
     const month = await getMonth(tx);
     if (build.spent + build.reserved + highest > build.limit) {
       return `The next step could pass the limit of ${dollars(build.limit)} for this build.`;
@@ -33,7 +35,10 @@ export async function reserve(db: Db, buildId: string, highest: number): Promise
   });
 }
 
-/** Replaces what was held by the real price. Without a price, the call counts as the highest one. */
+/**
+ * Replaces what was held by the real price. Without a price, the call counts as the highest one. When the map was
+ * deleted meanwhile, deleteMap() already counted what was held, so only the difference is left.
+ */
 export async function settle(
   tx: Tx,
   buildId: string,
@@ -41,15 +46,16 @@ export async function settle(
   cost: number | null,
   weeklyUse: number | null,
 ): Promise<void> {
-  await tx
+  const found = await tx
     .update(builds)
     .set({
       reserved: sql`greatest(0, ${builds.reserved} - ${highest})`,
       spent: sql`${builds.spent} + ${cost ?? highest}`,
       ...(weeklyUse === null ? {} : { weeklyUse }),
     })
-    .where(eq(builds.id, buildId));
-  await addSpending(tx, cost ?? highest);
+    .where(eq(builds.id, buildId))
+    .returning({ id: builds.id });
+  await addSpending(tx, (cost ?? highest) - (found.length === 0 ? highest : 0));
 }
 
 /**

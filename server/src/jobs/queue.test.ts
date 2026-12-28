@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, expect, test } from 'vitest';
-import { builds, jobs, repositories } from '../db/schema.ts';
+import { builds, components, jobs, repositories, systems } from '../db/schema.ts';
 import { testDb } from '../db/testing.ts';
 import {
   beginJob,
@@ -15,6 +15,7 @@ import {
   prepareBuild,
   release,
   stopBuild,
+  waitingFor,
   type Job,
 } from './queue.ts';
 
@@ -83,6 +84,72 @@ test('an update waits from the push until its turn, and again between tries', as
   expect(await isWaiting(db, id)).toBe(false);
   await fail(db, job, 'x');
   expect(await isWaiting(db, id)).toBe(true);
+});
+
+test('a waiting job says which other repository it waits for', async () => {
+  const [other] = await db
+    .insert(repositories)
+    .values({
+      githubId: 2,
+      installationId: 5,
+      name: 'ada/other',
+      slug: 'other',
+      defaultBranch: 'main',
+      status: 'building',
+    })
+    .returning();
+  const otherId = other?.id ?? '';
+  await enqueue(db, otherId, 'build');
+  await take();
+  expect(await waitingFor(db, id)).toBeNull();
+  await noteCommit(db, id, B);
+  expect(await waitingFor(db, id)).toBe('ada/other');
+  expect(await waitingFor(db, otherId)).toBeNull();
+  // Between two tries it waits for the time, not for the other one.
+  await db
+    .update(jobs)
+    .set({ runAfter: sql`now() + interval '1 minute'` })
+    .where(eq(jobs.repositoryId, id));
+  expect(await waitingFor(db, id)).toBeNull();
+});
+
+test('a job that gets further between its failures is not given up', async () => {
+  const [system] = await db
+    .insert(systems)
+    .values({ repositoryId: id, name: 'Shop', position: 0 })
+    .returning();
+  const part = {
+    repositoryId: id,
+    systemId: system?.id ?? '',
+    name: 'Part',
+    state: 'done',
+    position: 0,
+  } as const;
+  const failOnce = async () => {
+    const job = await take();
+    await beginJob(db, job);
+    await fail(db, job, 'Claude had a problem.');
+  };
+  await noteCommit(db, id, B);
+  for (let i = 0; i < 5; i++) {
+    await db.insert(components).values(part);
+    await failOnce();
+  }
+  expect(await queued()).toBe(1);
+  await failOnce();
+  expect(await queued()).toBe(1);
+  await failOnce();
+  expect((await repository())?.status).toBe('failed');
+});
+
+test('a server that stops right after a build reached its limit gives it no second limit', async () => {
+  await noteCommit(db, id, B);
+  await begin(B);
+  await setNewest({ state: 'limit', spent: 5 });
+  await endedAgo(1);
+  const job = await take();
+  await beginJob(db, job);
+  expect(await allBuilds()).toMatchObject([{ kind: 'build' }, { kind: 'update', spent: 5, limit: 5 }]);
 });
 
 test('an update that fails before it starts can be continued', async () => {

@@ -1,5 +1,5 @@
 import type { Lookup, SearchHit, Snippet } from 'shared/api';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { components, lookups } from '../db/schema.ts';
 import { hideSecrets } from '../facts/secrets.ts';
@@ -81,6 +81,15 @@ export async function answerQuestion(db: Db, repositoryId: string, asked: string
   }
   const [saved] = await db.insert(lookups).values({ repositoryId, question, answer, closest }).returning();
   if (!saved) throw new Error('The lookup was not saved.');
+  // Agents can ask without end, and older ones are never shown.
+  await db
+    .delete(lookups)
+    .where(
+      and(
+        eq(lookups.repositoryId, repositoryId),
+        sql`${lookups.askedAt} < (select asked_at from lookups kept where kept.repository_id = ${repositoryId} order by asked_at desc offset ${KEPT_LOOKUPS - 1} limit 1)`,
+      ),
+    );
   return toLookup(saved);
 }
 

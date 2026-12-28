@@ -103,6 +103,8 @@ export const repositories = pgTable('repositories', {
   latestCommit: text(),
   /** What the owner allowed for one build. Updates get the same. */
   buildLimit: money().notNull().default(20),
+  /** Code files that are not on the map: generated, too large or unreadable. Written by maps. */
+  leftOutFiles: integer().notNull().default(0),
   agentTokenHash: text(),
   createdAt: createdAt(),
 });
@@ -128,6 +130,8 @@ export const jobs = pgTable(
     /** New for each claim, so a worker that lost its lease can't finish someone else's run. */
     claim: uuid(),
     error: text(),
+    /** Explained components at the last failure. More of them means the job moves forward, however often it fails. */
+    partsDone: integer().notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [
@@ -153,7 +157,7 @@ export const builds = pgTable(
     repositoryId: repositoryId(),
     kind: text({ enum: ['build', 'update'] }).notNull(),
     state: text({
-      enum: ['queued', 'reading', 'grouping', 'explaining', 'stopped', 'limit', 'failed', 'done'],
+      enum: ['queued', 'reading', 'grouping', 'explaining', 'indexing', 'stopped', 'limit', 'failed', 'done'],
     })
       .notNull()
       .default('reading'),

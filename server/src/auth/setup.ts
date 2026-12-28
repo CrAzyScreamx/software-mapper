@@ -8,6 +8,15 @@ import { githubApp, owner, setup } from '../db/schema.ts';
 import { env } from '../env.ts';
 import { appManifest, fetchCreatedApp } from '../github/app.ts';
 
+/** For addresses GitHub sends the browser to. The web app has a sentence for each code; it shows no text from an address. */
+export class PageError extends Error {
+  readonly code: 'notSetUp' | 'signInEnded' | 'notOwner' | 'setupEnded' | 'organization';
+  constructor(code: PageError['code']) {
+    super(code);
+    this.code = code;
+  }
+}
+
 /** No 0, 1, I or O, which are easy to mix up. 32 characters, so 20 of them hold 100 random bits: no need to slow down guesses. */
 const LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -48,14 +57,10 @@ export async function finishSetup(db: Db, code: string, state: string): Promise<
     .set({ stateHash: null, stateExpiresAt: null })
     .where(and(eq(setup.stateHash, hashToken(state)), gt(setup.stateExpiresAt, sql`now()`)))
     .returning({ id: setup.id });
-  if (used.length === 0)
-    throw new HTTPException(403, { message: 'This setup has ended. Restart the server to get a new code.' });
+  if (used.length === 0) throw new PageError('setupEnded');
   try {
     const created = await fetchCreatedApp(code);
-    if (created.owner.type !== 'User')
-      throw new HTTPException(400, {
-        message: 'Create the app on your own GitHub account, not an organization.',
-      });
+    if (created.owner.type !== 'User') throw new PageError('organization');
     await db.transaction(async (tx) => {
       // Both tables hold one row at most, so a second owner fails here.
       await tx.insert(owner).values({ githubId: created.owner.id, login: created.owner.login });

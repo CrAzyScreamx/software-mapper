@@ -76,7 +76,7 @@ An open-source map of a codebase, made for coding agents. The owner connects Git
 - Start each call in an empty folder with a clean settings folder and only the variables it needs.
 - Turn everything off: `--safe-mode`, `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`. Repository text is untrusted and must never be able to trigger an action.
 - Get answers through `--json-schema`. Use a result only if `structured_output` is present and `is_error` is false.
-- Set `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. Without it, a line such as `@/some/file` in a repository puts that server file in the request, even with every tool off (tested). Needs Claude Code 2.1.299 or newer; refuse to build with an older one.
+- Set `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. Without it, a line such as `@/some/file` in a repository puts that server file in the request, even with every tool off (tested). Needs Claude Code 2.1.299 or newer; refuse to build with an older one. The text after `@` still reaches Claude as a system message, so put a space after every `@`, and break up words Claude Code reacts to, such as `ultrathink`. A test compares the real program's request with what we sent.
 - Check our own limit before every call, using the highest price that call could reach. `--max-budget-usd` is only a backstop: it is checked after a request, so one call can pass it.
 - With a subscription, read `rate_limit_event` from `--output-format stream-json`. It shows how much of the owner's weekly Claude use is gone.
 - With a subscription: set `CLAUDE_CODE_OAUTH_TOKEN`, leave `ANTHROPIC_API_KEY` out completely (it would win), and don't use `--bare` (it ignores the token).

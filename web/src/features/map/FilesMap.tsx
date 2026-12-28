@@ -1,5 +1,6 @@
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import InputBase from '@mui/material/InputBase';
 import { useState } from 'react';
 import type { CodeMap, Component } from 'shared/api';
 import { number, shortNames } from '../../lib/format.ts';
@@ -10,7 +11,8 @@ import { Node } from './Node.tsx';
 import { ZoneBox } from './ZoneBox.tsx';
 import { sure } from '../../lib/sure.ts';
 
-const FIRST_FILES = 40;
+const FIRST_FILES = 20;
+const MORE_FILES = 100;
 const MOST_NEIGHBORS = 8;
 
 type Props = {
@@ -25,11 +27,20 @@ type Props = {
 
 /** Only the selected component is open. Its neighbors stay closed at the sides. */
 export function FilesMap({ map, component, selectedFile, takeFocus, onPickFile, onPickComponent }: Props) {
-  const [showAll, setShowAll] = useState(false);
+  const [pages, setPages] = useState(0);
+  /** Null until the owner types something. */
+  const [filter, setFilter] = useState<string | null>(null);
   const all = map.files.filter((file) => file.componentId === component.id);
-  const names = shortNames(all.map((file) => file.path));
-  const picked = all.findIndex((file) => file.id === selectedFile);
-  const files = showAll || picked >= FIRST_FILES ? all : all.slice(0, FIRST_FILES);
+  const allNames = shortNames(all.map((file) => file.path));
+  const names = new Map(all.map((file, i) => [file.id, sure(allNames[i])]));
+  const q = filter?.trim().toLowerCase() ?? '';
+  const found = q ? all.filter((file) => file.path.toLowerCase().includes(q)) : all;
+  const files = found.slice(0, FIRST_FILES + pages * MORE_FILES);
+  const firstNew = pages > 0 ? found[FIRST_FILES + (pages - 1) * MORE_FILES]?.id : undefined;
+  // A file opened from a question or a lookup can be far down the list.
+  const picked = found.find((file) => file.id === selectedFile);
+  if (picked && !files.includes(picked)) files.unshift(picked);
+  const filterable = all.length > FIRST_FILES;
   const links = linksOf(map.links, component.id);
   const closed = (ids: string[]) =>
     ids.slice(0, MOST_NEIGHBORS).flatMap((id) => map.components.find((c) => c.id === id) ?? []);
@@ -43,15 +54,16 @@ export function FilesMap({ map, component, selectedFile, takeFocus, onPickFile, 
       {({ width, height, em }) => {
         const boxHeight = 4 * em;
         const header = 2.7 * em;
+        const top = header + (filterable ? 2.9 * em : 0);
         const least = boxHeight + em;
-        const step = Math.max(least, Math.min(19 * em, (height - header - em) / Math.max(1, files.length)));
-        const more = files.length < all.length ? 3.4 * em : 0;
+        const step = Math.max(least, Math.min(19 * em, (height - top - em) / Math.max(1, files.length)));
+        const more = files.length < found.length ? 3.4 * em : 0;
         const zone = {
           id: component.id,
           x: width * 0.35,
           y: 0,
           w: width * 0.3,
-          h: header + Math.max(1, files.length) * step + 0.6 * em + more,
+          h: top + Math.max(1, files.length) * step + 0.6 * em + more,
         };
         const sideHeight = Math.max(MOST_NEIGHBORS * least + header, Math.min(height, zone.h));
         const sideStep = (n: number) =>
@@ -125,19 +137,44 @@ export function FilesMap({ map, component, selectedFile, takeFocus, onPickFile, 
                   }}
                 />
               ))}
+              {filterable && (
+                <InputBase
+                  type="search"
+                  value={filter ?? ''}
+                  onChange={(event) => {
+                    setFilter(event.target.value);
+                    setPages(0);
+                  }}
+                  placeholder="Filter by path"
+                  slotProps={{ input: { 'aria-label': 'Filter files by path' } }}
+                  sx={{ position: 'absolute' }}
+                  style={{ left: width * 0.38, top: header, width: width * 0.24 }}
+                />
+              )}
+              {found.length === 0 && q && (
+                <Box
+                  role="status"
+                  sx={{ position: 'absolute', color: color.light }}
+                  style={{ left: width * 0.38, top: top + em, width: width * 0.24 }}
+                >
+                  No path contains that.
+                </Box>
+              )}
               {files.map((file, i) => (
                 <Node
                   key={file.id}
-                  name={sure(names[i])}
+                  name={sure(names.get(file.id))}
                   title={file.path}
                   detail={`${number(file.lines)} lines`}
                   tone="plain"
                   selected={file.id === selectedFile}
-                  // Also the first of the files that take the place of "Show all".
-                  autoFocus={(takeFocus && file.id === selectedFile) || (showAll && i === FIRST_FILES)}
+                  // Also the first of the files that take the place of "Show more". Never while a filter is typed.
+                  autoFocus={
+                    (takeFocus && filter === null && file.id === selectedFile) || file.id === firstNew
+                  }
                   place={{
                     x: width * 0.38,
-                    y: header + i * step + (step - boxHeight) / 2,
+                    y: top + i * step + (step - boxHeight) / 2,
                     w: width * 0.24,
                     h: boxHeight,
                   }}
@@ -150,12 +187,12 @@ export function FilesMap({ map, component, selectedFile, takeFocus, onPickFile, 
                 <Button
                   variant="outlined"
                   onClick={() => {
-                    setShowAll(true);
+                    setPages(pages + 1);
                   }}
                   sx={{ position: 'absolute' }}
-                  style={{ left: width * 0.38, top: header + files.length * step }}
+                  style={{ left: width * 0.38, top: top + files.length * step }}
                 >
-                  Show all {number(all.length)}
+                  Show more of {number(found.length)}
                 </Button>
               )}
               {sure(placed[1]).boxes.map(({ item, place }) => (

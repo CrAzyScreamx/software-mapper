@@ -19,6 +19,8 @@ export type Estimate = {
   cost: number;
   folders: { path: string; lines: number }[];
 };
+/** Counting copies and reads the code, which can take minutes. Ask again until it is ready. */
+export type EstimateAnswer = { state: 'counting' } | { state: 'ready'; estimate: Estimate };
 export type StartBuild = { githubId: number; limit: number };
 
 export type ComponentState = 'done' | 'explaining' | 'waiting';
@@ -36,7 +38,7 @@ export type CodeMap = {
 };
 
 export type BuildState =
-  'queued' | 'reading' | 'grouping' | 'explaining' | 'stopped' | 'limit' | 'failed' | 'done';
+  'queued' | 'reading' | 'grouping' | 'explaining' | 'indexing' | 'stopped' | 'limit' | 'failed' | 'done';
 export type Build = {
   state: BuildState;
   percent: number;
@@ -47,8 +49,14 @@ export type Build = {
   weeklyUse: number | null;
   /** Files the parser could read only partly. */
   misreadFiles: number;
+  /** Code files left out: generated, too large or unreadable. */
+  leftOutFiles: number;
+  /** Name of the repository this build waits for, while queued. */
+  waitingFor: string | null;
+  /** What Continue adds to the limit. 0 unless the build stopped at its own limit. */
+  continueAdds: number;
   error: string | null;
-  map: Omit<CodeMap, 'repository'>;
+  map: Omit<CodeMap, 'repository' | 'files'>;
 };
 
 export type Snippet = { fileId: string; path: string; startLine: number; code: string };
@@ -78,8 +86,12 @@ export type ComponentDetail = {
   uses: { id: string; name: string }[];
   usedBy: { id: string; name: string }[];
   outside: string[];
+  fileCount: number;
+  /** The first 20, main file first. The rest comes from FilePage. */
   files: FileDetail[];
 };
+/** At most 100 files. `next` goes back as `after`. */
+export type FilePage = { files: FileDetail[]; next: string | null };
 
 export type SaveExplanation = { text: string; version: string };
 export type KeepExplanation = { version: string };

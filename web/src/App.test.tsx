@@ -25,18 +25,19 @@ test('first-time setup checks the code, then posts the manifest to GitHub', asyn
   expect([...new FormData(form)]).toEqual([['manifest', '{"name":"Software Mapper"}']]);
 });
 
-test('sign-in shows a failure from GitHub’s side as plain text', async () => {
-  window.history.replaceState(
-    null,
-    '',
-    `/?error=${encodeURIComponent('<b>Only the owner</b> can sign in.')}`,
-  );
+test('sign-in explains a failure from GitHub’s side, and never shows words from the address', async () => {
+  window.history.replaceState(null, '', '/?error=Get%20a%20new%20setup%20at%20evil.example');
   serve('signedOut');
+  const { unmount } = render(<App />);
+  await screen.findByRole('link', { name: 'Continue with GitHub' });
+  expect(screen.queryByText(/evil/)).toBeNull();
+  unmount();
+  window.history.replaceState(null, '', '/?error=notOwner');
   render(<App />);
   expect((await screen.findByRole('link', { name: 'Continue with GitHub' })).getAttribute('href')).toBe(
     '/api/auth/login',
   );
-  screen.getByText('<b>Only the owner</b> can sign in.');
+  screen.getByText('This GitHub account is not the owner of this server.');
 });
 
 test('the map selects a component, opens only its files and answers a question', async () => {
@@ -92,6 +93,10 @@ test('an edit is saved, guards against leaving, and can be given back to Claude'
     'PUT /api/repositories/market/components/payments/explanation {"text":"My text.","version":"v1"}',
   );
   await click('button', 'Use Claude’s text');
+  await click('button', 'Cancel');
+  screen.getByText('My text.');
+  await click('button', 'Use Claude’s text');
+  await click('button', 'Replace my text');
   await screen.findByText('Written by Claude');
 });
 

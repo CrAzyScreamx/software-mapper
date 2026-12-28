@@ -1,5 +1,13 @@
 import { fileURLToPath } from 'node:url';
-import type { AvailableRepository, Build, CodeMap, ComponentDetail, Lookup, Repository } from 'shared/api';
+import type {
+  AvailableRepository,
+  Build,
+  CodeMap,
+  ComponentDetail,
+  EstimateAnswer,
+  Lookup,
+  Repository,
+} from 'shared/api';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { createApp } from '../app.ts';
 import { fakeClaude } from '../claude/fake.ts';
@@ -63,7 +71,11 @@ test('the whole path, from sign-in to delete', async () => {
   await call('PUT', '/settings/claude', { access: 'apiKey', value: 'sk-ant-api03-not-a-real-key' });
 
   const [available] = await call<AvailableRepository[]>('GET', '/repositories/available');
-  const { cost } = await call<{ cost: number }>('GET', '/repositories/available/1/estimate');
+  const cost = await waitFor(async () => {
+    const answer = await call<EstimateAnswer>('GET', '/repositories/available/1/estimate');
+    if (answer.state === 'counting') throw new Error('Still counting.');
+    return answer.estimate.cost;
+  });
   expect(available).toMatchObject({ githubId: 1, name: 'ada/shop' });
   expect(cost).toBeGreaterThan(0);
 

@@ -1,8 +1,8 @@
 import { Worker } from 'node:worker_threads';
-import type { SourceText } from './files.ts';
+import type { Sources } from './files.ts';
 import type { Facts } from './read.ts';
 
-type Results = { facts: Facts; sources: SourceText[] };
+type Results = { facts: Facts; sources: Sources };
 export type Task = { kind: keyof Results; dir: string; skip: string[] };
 /** `at`: the file it works on from now, or null for work that is about all files. */
 export type Message = { at: string | null } | { result: unknown };

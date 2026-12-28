@@ -1,4 +1,4 @@
-import type { AvailableRepository, Estimate, Repository, StartBuild } from 'shared/api';
+import type { AvailableRepository, Repository, StartBuild } from 'shared/api';
 import { DrizzleQueryError, eq } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import { DatabaseError } from 'pg';
@@ -6,10 +6,9 @@ import type { Db } from '../db/client.ts';
 import { builds, repositories } from '../db/schema.ts';
 import { installationToken, listRepositories, readLanguages, type GitHubRepository } from '../github/app.ts';
 import { GitHubError } from '../github/client.ts';
-import { copyRepository } from '../github/copy.ts';
-import { enqueue } from '../jobs/queue.ts';
-import { estimateBuild, guessCost } from '../maps/estimate.ts';
-import { getClaudeAccess } from '../settings/service.ts';
+import { enqueue, lockRepository } from '../jobs/queue.ts';
+import { guessCost } from '../maps/estimate.ts';
+import { addSpending, getClaudeAccess } from '../settings/service.ts';
 
 const LANGUAGES = ['TypeScript', 'JavaScript', 'Python'];
 const BYTES_PER_LINE = 35;
@@ -74,31 +73,13 @@ export async function readAvailable(db: Db): Promise<AvailableRepository[]> {
   return available.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function findAvailable(db: Db, githubId: number): Promise<GitHubRepository> {
+export async function findAvailable(db: Db, githubId: number): Promise<GitHubRepository> {
   const found = (await listRepositories(db)).find((one) => one.githubId === githubId);
   if (found === undefined)
     throw new HTTPException(404, {
       message: 'The app may not read this repository. Add it on GitHub first.',
     });
   return found;
-}
-
-/** A page that asks twice shares one copy. */
-const estimating = new Map<number, Promise<Estimate>>();
-
-export async function estimate(db: Db, githubId: number): Promise<Estimate> {
-  const running = estimating.get(githubId);
-  if (running !== undefined) return running;
-  const started = (async () => {
-    const found = await findAvailable(db, githubId);
-    return copyRepository(db, found, new AbortController().signal, async ({ dir, repository }) => ({
-      githubId,
-      name: repository.name,
-      ...(await estimateBuild(dir)),
-    }));
-  })().finally(() => estimating.delete(githubId));
-  estimating.set(githubId, started);
-  return started;
 }
 
 export async function startMap(db: Db, { githubId, limit }: StartBuild): Promise<Repository> {
@@ -142,9 +123,16 @@ export async function startMap(db: Db, { githubId, limit }: StartBuild): Promise
 
 /** Everything about it goes too, and a running build notices within seconds that its job is gone. */
 export async function deleteMap(db: Db, id: string): Promise<void> {
-  const gone = await db
-    .delete(repositories)
-    .where(eq(repositories.id, id))
-    .returning({ id: repositories.id });
-  if (gone.length === 0) throw new HTTPException(404, { message: 'This repository has no map.' });
+  await db.transaction(async (tx) => {
+    if ((await lockRepository(tx, id)) === undefined)
+      throw new HTTPException(404, { message: 'This repository has no map.' });
+    const gone = await tx
+      .delete(builds)
+      .where(eq(builds.repositoryId, id))
+      .returning({ reserved: builds.reserved });
+    await tx.delete(repositories).where(eq(repositories.id, id));
+    // Held for calls under way. When they end, settle() in maps/spend.ts corrects this to the real price.
+    const held = gone.reduce((sum, build) => sum + build.reserved, 0);
+    if (held > 0) await addSpending(tx, held);
+  });
 }

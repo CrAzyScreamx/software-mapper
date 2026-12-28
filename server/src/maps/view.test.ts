@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CodeMap, ComponentDetail } from 'shared/api';
+import type { Build, CodeMap, ComponentDetail, FilePage } from 'shared/api';
 import { and, eq } from 'drizzle-orm';
 import { expect, test, vi } from 'vitest';
 import { fakeClaude } from '../claude/fake.ts';
@@ -23,7 +23,11 @@ test('an update that waits is said to be queued', async () => {
   const id = await newRepository();
   await db.update(builds).set({ state: 'done', percent: 100 }).where(eq(builds.repositoryId, id));
   await db.insert(jobs).values({ repositoryId: id, kind: 'update' });
-  expect(await readBuild(db, id)).toMatchObject({ state: 'queued', percent: 0 });
+  expect(await readBuild(db, id)).toMatchObject({ state: 'queued', percent: 0, waitingFor: null });
+  const other = await newRepository();
+  await db.insert(jobs).values({ repositoryId: other, kind: 'build', status: 'running' });
+  expect((await readBuild(db, id)).waitingFor).toMatch(/^me\/r\d+$/);
+  expect((await readBuild(db, other)).waitingFor).toBeNull();
 });
 
 test('an update explains only what changed, and an edit is kept and flagged', async () => {
@@ -173,7 +177,10 @@ test('the pages read and edit the map over HTTP', async () => {
     });
     return { status: response.status, body: response.ok ? ((await response.json()) as unknown) : null };
   };
-  expect((await send('GET', '/build')).body).toMatchObject({ state: 'done', percent: 100 });
+  const build = (await send('GET', '/build')).body as Build;
+  expect(build).toMatchObject({ state: 'done', percent: 100 });
+  // The build page asks every two seconds, and the list of files can be megabytes.
+  expect(build.map).not.toHaveProperty('files');
   const { components: all } = (await send('GET', '/map')).body as CodeMap;
   const path = `/components/${all[0]?.id ?? ''}`;
   expect((await send('PUT', `${path}/explanation`, { text: '  ', version: 'x' })).status).toBe(400);
@@ -193,6 +200,47 @@ test('the pages read and edit the map over HTTP', async () => {
   expect((await send('GET', `/components/${id}`)).status).toBe(404);
   // Nothing is running, so there is nothing to stop.
   expect((await send('POST', '/build/stop')).status).toBe(409);
+});
+
+test('a large component gives its files in pages', async () => {
+  const id = await newRepository();
+  const names = Array.from({ length: 230 }, (_, i) => `src/part_${String(i).padStart(3, '0')}.ts`);
+  const code = (path: string): string => `export const ${path.slice(4, 12)} = 1;`;
+  const dir = await writeFiles({
+    ...Object.fromEntries(names.map((path) => [path, code(path)])),
+    'src/deep/index.ts': 'export const deep = 1;\nexport const more = 2;',
+    'index.ts': 'export const top = 1;',
+  });
+  const claude = await fakeClaude(
+    `export default ({ instructions, input }) => instructions.startsWith('Group')
+      ? { output: { systems: [{ name: 'S', explanation: '', components: [{ name: 'All', ids: [...input.matchAll(/^ {2}(\\d+),/gm)].map((m) => Number(m[1])) }] }] } }
+      : { output: { explanation: 'All of it.', files: [] } };`,
+  );
+  await run(id, dir, claude);
+  const map = await readCodeMap(db, id);
+  const path = `/${id}/components/${map.components[0]?.id ?? ''}`;
+  const get = async (query: string): Promise<FilePage> =>
+    (await (await mapRoutes(db).request(`${path}/files${query}`)).json()) as FilePage;
+  const detail = await readComponent(db, id, map.components[0]?.id ?? '');
+  expect(detail.fileCount).toBe(232);
+  const order = map.files.map((file) => file.path);
+  expect(detail.files.map((file) => file.path)).toEqual(order.slice(0, 20));
+
+  const pages: FilePage[] = [await get('')];
+  for (let next = pages[0]?.next; next; next = pages.at(-1)?.next) pages.push(await get(`?after=${next}`));
+  expect(pages.map((page) => page.files.length)).toEqual([100, 100, 32]);
+  expect(pages.flatMap((page) => page.files.map((file) => file.path))).toEqual(order);
+  expect(pages[0]?.files[0]).toEqual(detail.files[0]);
+
+  expect((await get('?q=PART_01')).files).toHaveLength(10);
+  // An underscore is a letter here, not a sign for any letter.
+  expect((await get('?q=partx')).files).toEqual([]);
+  expect((await get('?q=index.ts')).files.map((file) => file.path)).toEqual([
+    'index.ts',
+    'src/deep/index.ts',
+  ]);
+  expect((await mapRoutes(db).request(`${path}/files?after=x`)).status).toBe(400);
+  expect((await mapRoutes(db).request(`/${id}/components/${id}/files`)).status).toBe(404);
 });
 
 test('the main file of a component comes first and its tests last', async () => {

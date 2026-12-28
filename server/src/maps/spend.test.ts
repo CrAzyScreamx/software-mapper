@@ -3,11 +3,12 @@ import { expect, test, vi } from 'vitest';
 import { fakeClaude } from '../claude/fake.ts';
 import { builds, spending } from '../db/schema.ts';
 import { writeFiles, writeSample } from '../facts/samples/write.ts';
+import { deleteMap } from '../repositories/service.ts';
 import { chooseClaudeAccess, saveClaudeAccess, setMonthlyLimit } from '../settings/service.ts';
 import { groupAnswer } from './group.ts';
 import { makeAsker, ask } from './ask.ts';
 import { explained, GOOD, good, mapTools } from './testing.ts';
-import { reserve, settleLost } from './spend.ts';
+import { reserve, settle, settleLost } from './spend.ts';
 import { readBuild, readCodeMap } from './view.ts';
 
 vi.mock('../lookups/embed.ts', () => ({
@@ -28,6 +29,7 @@ test('at the limit the build stops, keeps what is finished, and continues withou
     error: expect.stringContaining('limit of $0.25') as string,
   });
   expect(stopped?.spent).toBeLessThanOrEqual(0.25);
+  expect(await readBuild(db, id)).toMatchObject({ continueAdds: 0.25, waitingFor: null });
   const done = (await first.calls()).map((call) => explained(call.input));
   expect(done.length).toBeGreaterThan(2);
   expect(
@@ -54,6 +56,7 @@ test('the monthly limit and the weekly Claude use hold too', async () => {
     spent: 0,
     error: expect.stringContaining('monthly limit') as string,
   });
+  expect((await readBuild(db, month)).continueAdds).toBe(0);
   expect(await unused.calls()).toEqual([]);
 
   await setMonthlyLimit(db, 50);
@@ -68,6 +71,63 @@ test('the monthly limit and the weekly Claude use hold too', async () => {
   });
   expect(await claude.calls()).toHaveLength(1);
   await chooseClaudeAccess(db, 'apiKey');
+});
+
+test('without a reading of the weekly use, one call is made before the others', async () => {
+  const dir = await writeSample('shop');
+  await saveClaudeAccess(db, 'subscription', 'sk-ant-oat01-not-a-real-token');
+  await chooseClaudeAccess(db, 'subscription');
+  const id = await newRepository();
+  // The groups are made and paid for, then nothing else.
+  const stopping = await fakeClaude(
+    `${GOOD} export default (call) => call.instructions.startsWith('Group') ? answer(call) : { result: { is_error: true, api_error_status: 529 } };`,
+  );
+  await expect(run(id, dir, stopping)).rejects.toThrow('Claude could not answer');
+  const nearlyGone = await fakeClaude(
+    `${GOOD} export default (call) => ({ ...answer(call), weekly: 0.95 });`,
+  );
+  await run(id, dir, nearlyGone);
+  expect((await buildOf(id))?.state).toBe('limit');
+  expect(await nearlyGone.calls()).toHaveLength(1);
+  // With room left, the others follow.
+  const fine = await fakeClaude(`${GOOD} export default (call) => ({ ...answer(call), weekly: 0.2 });`);
+  await run(id, dir, fine);
+  expect((await buildOf(id))?.state).toBe('done');
+  await chooseClaudeAccess(db, 'apiKey');
+});
+
+test('no call starts after Stop, also before the run hears of it', async () => {
+  const id = await newRepository();
+  const claude = await fakeClaude(
+    `${GOOD} export default async (call) => { await new Promise((done) => setTimeout(done, 300)); return answer(call); };`,
+  );
+  const going = run(id, await writeSample('shop'), claude);
+  void going.catch(() => undefined);
+  await vi.waitFor(
+    async () => {
+      expect((await claude.calls()).length).toBeGreaterThan(1);
+    },
+    { timeout: 15_000 },
+  );
+  await db.update(builds).set({ state: 'stopped' }).where(eq(builds.repositoryId, id));
+  const before = (await claude.calls()).length;
+  await expect(going).rejects.toThrow('stopped');
+  // Those that had their money already may still show up.
+  expect((await claude.calls()).length).toBeLessThanOrEqual(Math.max(before, 4));
+  expect(await buildOf(id)).toMatchObject({ state: 'stopped', reserved: 0 });
+});
+
+test('a call that ends after its map was deleted counts once', async () => {
+  const id = await newRepository();
+  const build = (await buildOf(id))?.id ?? '';
+  await reserve(db, build, 0.4);
+  await deleteMap(db, id);
+  const month = async () => (await db.select().from(spending))[0]?.spent;
+  expect(await month()).toBeCloseTo(0.4);
+  await db.transaction((tx) => settle(tx, build, 0.4, 0.1, null));
+  expect(await month()).toBeCloseTo(0.1);
+  await db.transaction((tx) => settle(tx, build, 0.4, null, null));
+  expect(await month()).toBeCloseTo(0.1);
 });
 
 test('money held by a crashed run counts as spent', async () => {

@@ -4,10 +4,25 @@ import type { Db } from '../db/client.ts';
 import { continueBuild, stopBuild } from '../jobs/queue.ts';
 import { indexComponent } from '../lookups/index.ts';
 import { validate } from '../validate.ts';
-import { keepOwnText, readBuild, readCodeMap, readComponent, saveOwnText, useClaudeText } from './view.ts';
+import {
+  keepOwnText,
+  readBuild,
+  readCodeMap,
+  readComponent,
+  readFiles,
+  saveOwnText,
+  useClaudeText,
+} from './view.ts';
 
 const one = validate('param', z.object({ id: z.uuid() }));
 const component = validate('param', z.object({ id: z.uuid(), componentId: z.uuid() }));
+const filePage = validate(
+  'query',
+  z.object({
+    q: z.string().max(1000).default(''),
+    after: z.coerce.number().int().min(0).max(1e9).default(0),
+  }),
+);
 const version = z.string().max(100);
 const ownText = validate(
   'json',
@@ -22,8 +37,8 @@ const ownText = validate(
 );
 
 /** Search follows an edit. If that fails the edit is still saved, and the next build repairs the search. */
-async function reindex(db: Db, componentId: string): Promise<void> {
-  await indexComponent(db, componentId).catch((error: unknown) => {
+async function reindex(db: Db, repositoryId: string, componentId: string): Promise<void> {
+  await indexComponent(db, repositoryId, componentId).catch((error: unknown) => {
     console.error('An edited explanation could not be indexed:', error);
   });
 }
@@ -46,10 +61,14 @@ export const mapRoutes = (db: Db) =>
       const { id, componentId } = c.req.valid('param');
       return c.json(await readComponent(db, id, componentId));
     })
+    .get('/:id/components/:componentId/files', component, filePage, async (c) => {
+      const { id, componentId } = c.req.valid('param');
+      return c.json(await readFiles(db, id, componentId, c.req.valid('query')));
+    })
     .put('/:id/components/:componentId/explanation', component, ownText, async (c) => {
       const { id, componentId } = c.req.valid('param');
       const saved = await saveOwnText(db, id, componentId, c.req.valid('json'));
-      await reindex(db, componentId);
+      await reindex(db, id, componentId);
       return c.json(saved);
     })
     .post(
@@ -64,6 +83,6 @@ export const mapRoutes = (db: Db) =>
     .post('/:id/components/:componentId/explanation/use-claude', component, async (c) => {
       const { id, componentId } = c.req.valid('param');
       const saved = await useClaudeText(db, id, componentId);
-      await reindex(db, componentId);
+      await reindex(db, id, componentId);
       return c.json(saved);
     });

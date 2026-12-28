@@ -4,7 +4,7 @@ import Link from '@mui/material/Link';
 import Typography from '@mui/material/Typography';
 import type { ReactNode, Ref } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import type { CodeMap, Component, ComponentDetail } from 'shared/api';
+import type { CodeMap, Component, ComponentDetail, FilePage } from 'shared/api';
 import { Code } from '../../components/Code.tsx';
 import { Connections, Fact, type Target } from '../../components/Connections.tsx';
 import { Problem } from '../../components/Problem.tsx';
@@ -20,7 +20,13 @@ type HeadingRef = Ref<HTMLHeadingElement>;
 type HeadingProps = { at: HeadingRef; name: string; detail: string; code?: boolean };
 const Heading = ({ at, name, detail, code = false }: HeadingProps) => (
   <>
-    <Typography ref={at} tabIndex={-1} variant="h2" sx={{ mb: '.1rem', overflowWrap: 'anywhere' }}>
+    <Typography
+      ref={at}
+      id="details"
+      tabIndex={-1}
+      variant="h2"
+      sx={{ mb: '.1rem', overflowWrap: 'anywhere' }}
+    >
       {name}
     </Typography>
     <Box
@@ -34,6 +40,8 @@ const Heading = ({ at, name, detail, code = false }: HeadingProps) => (
     </Box>
   </>
 );
+const FIRST_OUTSIDE = 10;
+
 const Text = ({ children }: { children: ReactNode }) => (
   <Typography sx={{ m: '.9rem 0 1rem', maxWidth: '60ch', overflowWrap: 'anywhere' }}>{children}</Typography>
 );
@@ -94,11 +102,25 @@ export function ComponentInspector({ heading, map, component, level, fileId }: P
     undefined,
     `${versionOf(map.repository)} ${component.state}`,
   );
+  // The component brings only its first files.
+  const beyond = level === 'files' && detail && !detail.files.some(({ id }) => id === fileId);
+  const path = beyond ? map.files.find(({ id }) => id === fileId)?.path : undefined;
+  const page = useApi<FilePage>(
+    path
+      ? apiPath(
+          repositoryId,
+          `/components/${encodeURIComponent(component.id)}/files?q=${encodeURIComponent(path)}`,
+        )
+      : null,
+    undefined,
+    versionOf(map.repository),
+  );
+  const failure = error ?? page.error;
   const readMore = <Go to={paths.component(repositoryId, component.id)}>Read more</Go>;
-  const waiting = error ? (
+  const waiting = failure ? (
     <>
-      <Problem>{error}</Problem>
-      <Button onClick={reload}>Try again</Button>
+      <Problem>{failure}</Problem>
+      <Button onClick={error ? reload : page.reload}>Try again</Button>
     </>
   ) : (
     <Text>Loading…</Text>
@@ -107,7 +129,8 @@ export function ComponentInspector({ heading, map, component, level, fileId }: P
   if (level === 'files') {
     const listed = map.files.find(({ id }) => id === fileId);
     if (!listed) return <Heading at={heading} name={component.name} detail="This component has no files." />;
-    const file = detail?.files.find(({ id }) => id === fileId);
+    const shown = path ? page.data?.files : detail?.files;
+    const file = shown?.find(({ id }) => id === fileId);
     return (
       <>
         <Heading
@@ -116,7 +139,7 @@ export function ComponentInspector({ heading, map, component, level, fileId }: P
           name={fileName(listed.path)}
           detail={file?.snippet ? `${listed.path}:${file.snippet.startLine}` : listed.path}
         />
-        {detail ? <Text>{file?.explanation || 'This file has no explanation of its own.'}</Text> : waiting}
+        {shown ? <Text>{file?.explanation || 'This file has no explanation of its own.'}</Text> : waiting}
         <Fact label="Part of">
           <Link
             component={RouterLink}
@@ -149,7 +172,12 @@ export function ComponentInspector({ heading, map, component, level, fileId }: P
       />
       {detail ? <Text>{paragraphs(detail.explanation.text)[0] ?? 'Not explained yet.'}</Text> : waiting}
       <Connections legend uses={uses.map(target)} usedBy={usedBy.map(target)} />
-      {detail && detail.outside.length > 0 && <Fact label="Outside">{detail.outside.join(', ')}</Fact>}
+      {detail && detail.outside.length > 0 && (
+        <Fact label="Outside">
+          {detail.outside.slice(0, FIRST_OUTSIDE).join(', ')}
+          {detail.outside.length > FIRST_OUTSIDE && ` and ${detail.outside.length - FIRST_OUTSIDE} more`}
+        </Fact>
+      )}
       <Go first to={paths.map(repositoryId, { level: 'files', component: component.id })}>
         Show files
       </Go>

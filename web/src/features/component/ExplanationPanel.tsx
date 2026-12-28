@@ -113,6 +113,7 @@ export function ExplanationPanel({ path, explanation, gone, onChange }: Props) {
   const [changes, setChanges] = useState(0);
   const edit = useRef<HTMLButtonElement>(null);
   useKeepFocus(edit, changes);
+  const [asking, setAsking] = useState(false);
   const { busy, error, run } = useAction();
   const { text, writtenBy, codeChanged, suggestion, version } = explanation;
   const stopEditing = useCallback(() => {
@@ -122,11 +123,12 @@ export function ExplanationPanel({ path, explanation, gone, onChange }: Props) {
   const change = (send: () => Promise<Explanation>) => {
     run(async () => {
       onChange(await send());
+      setAsking(false);
       setChanges((n) => n + 1);
     });
   };
   const useClaude = () => {
-    change(() => api.post(`${path}/use-claude`));
+    setAsking(true);
   };
   const mine = writtenBy === 'owner';
   if (editing)
@@ -155,6 +157,7 @@ export function ExplanationPanel({ path, explanation, gone, onChange }: Props) {
         <Button
           ref={edit}
           onClick={() => {
+            setAsking(false);
             setEditing(explanation);
           }}
         >
@@ -166,6 +169,19 @@ export function ExplanationPanel({ path, explanation, gone, onChange }: Props) {
           </Button>
         )}
       </Box>
+      {asking && mine && (
+        <Ask
+          question="This replaces your text with Claude’s. Your text can’t be brought back."
+          yes="Replace my text"
+          busy={busy}
+          onYes={() => {
+            change(() => api.post(`${path}/use-claude`));
+          }}
+          onNo={() => {
+            setAsking(false);
+          }}
+        />
+      )}
       <Problem>{error}</Problem>
       {codeChanged && (
         <Box

@@ -14,6 +14,7 @@ import { ComponentInspector, SystemInspector } from '../features/map/Inspector.t
 import { mostConnected } from '../features/map/links.ts';
 import { SystemsMap } from '../features/map/SystemsMap.tsx';
 import { useApi } from '../hooks/useApi.ts';
+import { useJustEnded } from '../hooks/useJustEnded.ts';
 import { useKeepFocus } from '../hooks/useKeepFocus.ts';
 import { useRepository, versionOf } from '../hooks/useShell.ts';
 import { color } from '../lib/palette.ts';
@@ -34,13 +35,14 @@ const nextRead = (map: CodeMap) =>
 
 export function MapPage() {
   const { repositoryId, repository } = useRepository();
+  const justEnded = useJustEnded(repository?.status);
   const {
     data: map,
     error,
     reload,
   } = useApi<CodeMap>(
     repository?.mappedAt ? apiPath(repositoryId, '/map') : null,
-    nextRead,
+    (now) => (justEnded ? nextRead(now) : null),
     versionOf(repository),
   );
   if (!repository) return <RepositoryNotFound />;

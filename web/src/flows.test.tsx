@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Build, CodeMap, ComponentDetail, Estimate, Lookup, Repository } from 'shared/api';
+import type { Build, CodeMap, ComponentDetail, EstimateAnswer, Lookup, Repository } from 'shared/api';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from './App.tsx';
 import type { Reply } from './fake/api.ts';
@@ -184,7 +184,9 @@ test('a build that waits for its next try says why, and its finished parts open'
 test('a repository without code can’t be built', async () => {
   open('/new/1', 'normal', (_, path, reply) =>
     path.endsWith('/estimate')
-      ? change<Estimate>(reply, (one) => ({ ...one, lines: 0, folders: [] }))
+      ? change<EstimateAnswer>(reply, (one) =>
+          one.state === 'ready' ? { ...one, estimate: { ...one.estimate, lines: 0, folders: [] } } : one,
+        )
       : reply,
   );
   expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Build map' })).disabled).toBe(true);
@@ -208,6 +210,7 @@ test.each([
       ? change<ComponentDetail>(reply, (detail) => ({
           ...detail,
           files: gone ? [] : detail.files,
+          fileCount: gone ? 0 : detail.fileCount,
           explanation: { ...detail.explanation, suggestion: null },
         }))
       : reply,

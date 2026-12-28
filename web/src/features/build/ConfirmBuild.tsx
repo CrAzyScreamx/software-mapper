@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import MuiLink from '@mui/material/Link';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -25,9 +26,9 @@ import { mono } from '../../theme.ts';
 
 const schema = z.object({ limit: amount });
 
-type Props = { estimate: Estimate; claude: Settings['claude'] };
+type Props = { estimate: Estimate; settings: Settings };
 
-export function ConfirmBuild({ estimate, claude }: Props) {
+export function ConfirmBuild({ estimate, settings: { claude, spending } }: Props) {
   const { reloadRepositories } = useShell();
   const navigate = useNavigate();
   const { busy, error, run } = useAction();
@@ -46,6 +47,7 @@ export function ConfirmBuild({ estimate, claude }: Props) {
   });
   const limit = Number(useWatch({ control, name: 'limit' }));
   const low = limit > 0 && limit < estimate.cost;
+  const left = Math.max(0, spending.limit - spending.spent);
   const build = (values: { limit: string }) => {
     run(async () => {
       const body: StartBuild = { githubId: estimate.githubId, limit: Number(values.limit) };
@@ -103,6 +105,15 @@ export function ConfirmBuild({ estimate, claude }: Props) {
             </Button>
           </Box>
         </Box>
+        {left < estimate.cost && (
+          <Typography sx={{ mb: '1.2rem' }}>
+            {money(left)} is left of this month’s limit of {money(spending.limit)}, so the build will probably
+            stop early.{' '}
+            <MuiLink component={Link} to="/settings#spending">
+              Change the monthly limit
+            </MuiLink>
+          </Typography>
+        )}
         <Button variant="contained" type="submit" disabled={busy || !claude.active || estimate.lines === 0}>
           Build map
         </Button>

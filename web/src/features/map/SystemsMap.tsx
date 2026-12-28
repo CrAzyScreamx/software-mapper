@@ -1,4 +1,5 @@
 import Box from '@mui/material/Box';
+import { Fragment } from 'react';
 import { Hidden } from '../../components/Hidden.tsx';
 import type { CodeMap } from 'shared/api';
 import { clamp } from '../../lib/clamp.ts';
@@ -9,6 +10,7 @@ import { layoutSystems } from './layout.ts';
 import { Lines } from './Lines.tsx';
 import { linesFor, systemLinks } from './links.ts';
 import { labelAt, routeLinks } from './routes.ts';
+import { GoToDetails } from './Node.tsx';
 import { sure } from '../../lib/sure.ts';
 
 type Props = {
@@ -47,79 +49,88 @@ export function SystemsMap({ map, selected, onPick }: Props) {
               />
               {map.systems.map((system, i) => {
                 const on = system.id === selected;
-                const { x, y, w, h } = sure(layout.boxes.get(system.id));
+                const place = sure(layout.boxes.get(system.id));
+                const { x, y, w, h } = place;
                 return (
-                  <Box
-                    key={system.id}
-                    component="button"
-                    type="button"
-                    lang="en"
-                    aria-pressed={on}
-                    onClick={() => {
-                      onPick(system.id);
-                    }}
-                    sx={{
-                      position: 'absolute',
-                      boxSizing: 'border-box',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '.5rem',
-                      p: '1rem',
-                      font: 'inherit',
-                      color: color.ink,
-                      textAlign: 'left',
-                      overflow: 'hidden',
-                      overflowWrap: 'break-word',
-                      cursor: 'pointer',
-                      borderRadius: '8px',
-                      border: `1px solid ${on || near.has(system.id) ? color.accent : color.rule}`,
-                      background: on ? color.raise : color.dark,
-                      '&:hover': { borderColor: color.light },
-                    }}
-                    style={{ left: x, top: y, width: w, height: h }}
-                  >
+                  <Fragment key={system.id}>
                     <Box
-                      component="span"
-                      title={system.name}
-                      sx={{ fontWeight: 650, fontSize: '1.1em', ...clamp(2), flex: 'none', hyphens: 'auto' }}
-                    >
-                      {system.name}
-                    </Box>
-                    <Box
-                      component="span"
-                      sx={{
-                        color: color.light,
-                        ...clamp(4),
-                        flex: 'none',
+                      component="button"
+                      type="button"
+                      lang="en"
+                      aria-pressed={on}
+                      onClick={() => {
+                        onPick(system.id);
                       }}
-                    >
-                      {system.explanation}
-                    </Box>
-                    <Box
-                      component="span"
                       sx={{
+                        position: 'absolute',
+                        boxSizing: 'border-box',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '.3rem',
-                        mt: 'auto',
-                        fontWeight: 600,
+                        gap: '.5rem',
+                        p: '1rem',
+                        font: 'inherit',
+                        color: color.ink,
+                        textAlign: 'left',
+                        overflow: 'hidden',
+                        overflowWrap: 'break-word',
+                        cursor: 'pointer',
+                        borderRadius: '8px',
+                        border: `1px solid ${on || near.has(system.id) ? color.accent : color.rule}`,
+                        background: on ? color.raise : color.dark,
+                        '&:hover': { borderColor: color.light },
                       }}
+                      style={{ left: x, top: y, width: w, height: h }}
                     >
-                      {sure(parts[i]).map((component) => (
-                        <Box
-                          component="span"
-                          key={component.id}
-                          title={component.name}
-                          sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                        >
-                          {component.name}
-                        </Box>
-                      ))}
+                      <Box
+                        component="span"
+                        title={system.name}
+                        sx={{
+                          fontWeight: 650,
+                          fontSize: '1.1em',
+                          ...clamp(2),
+                          flex: 'none',
+                          hyphens: 'auto',
+                        }}
+                      >
+                        {system.name}
+                      </Box>
+                      <Box
+                        component="span"
+                        sx={{
+                          color: color.light,
+                          ...clamp(4),
+                          flex: 'none',
+                        }}
+                      >
+                        {system.explanation}
+                      </Box>
+                      <Box
+                        component="span"
+                        sx={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '.3rem',
+                          mt: 'auto',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {sure(parts[i]).map((component) => (
+                          <Box
+                            component="span"
+                            key={component.id}
+                            title={component.name}
+                            sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                          >
+                            {component.name}
+                          </Box>
+                        ))}
+                      </Box>
+                      <Box component="span" sx={{ color: color.light }}>
+                        {number(sure(parts[i]).reduce((sum, component) => sum + component.lines, 0))} lines
+                      </Box>
                     </Box>
-                    <Box component="span" sx={{ color: color.light }}>
-                      {number(sure(parts[i]).reduce((sum, component) => sum + component.lines, 0))} lines
-                    </Box>
-                  </Box>
+                    {on && <GoToDetails place={place} />}
+                  </Fragment>
                 );
               })}
               {routes

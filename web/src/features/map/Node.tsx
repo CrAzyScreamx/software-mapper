@@ -2,6 +2,7 @@ import Box from '@mui/material/Box';
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { clamp } from '../../lib/clamp.ts';
+import { SkipLink } from '../../components/SkipLink.tsx';
 import { color } from '../../lib/palette.ts';
 
 export type Tone = 'plain' | 'near' | 'waiting' | 'working';
@@ -30,7 +31,7 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>) {
   const at = here.getBoundingClientRect();
   let best: HTMLElement | null = null;
   let least = Infinity;
-  for (const box of event.currentTarget.querySelectorAll<HTMLElement>('button, a')) {
+  for (const box of event.currentTarget.querySelectorAll<HTMLElement>('button, a:not([href^="#"])')) {
     const to = box.getBoundingClientRect();
     const [x, y] = [
       to.left + to.width / 2 - at.left - at.width / 2,
@@ -44,6 +45,13 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>) {
   event.preventDefault();
   best.focus();
 }
+
+/** Appears on focus, right after the chosen box. The panel itself comes after all other boxes. */
+export const GoToDetails = ({ place }: Pick<Props, 'place'>) => (
+  <SkipLink to="details" style={{ left: place.x, top: place.y + place.h + 3 }}>
+    Go to details
+  </SkipLink>
+);
 
 export function Node({
   name,
@@ -66,59 +74,62 @@ export function Node({
   const border =
     selected || tone === 'near' || tone === 'working' ? color.accent : quiet ? color.edge : color.rule;
   return (
-    <Box
-      ref={ref}
-      component={onPick ? 'button' : to ? Link : 'div'}
-      {...(to && { to })}
-      {...(onPick && { type: 'button', onClick: onPick, 'aria-pressed': selected, autoFocus })}
-      title={title ?? name}
-      lang="en"
-      sx={{
-        position: 'absolute',
-        boxSizing: 'border-box',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        p: '0 .75rem',
-        font: 'inherit',
-        textDecoration: 'none',
-        lineHeight: 1.4,
-        textAlign: 'left',
-        overflow: 'hidden',
-        borderRadius: '6px',
-        border: `1px ${quiet ? 'dashed' : 'solid'} ${border}`,
-        background: selected ? color.accent : quiet ? color.zone : color.dark,
-        color: selected ? color.on : quiet ? color.light : color.ink,
-        ...((onPick || to) && {
-          cursor: 'pointer',
-          '&:not([aria-pressed="true"]):hover': { borderColor: color.light },
-        }),
-      }}
-      style={{ left: place.x, top: place.y, width: place.w, height: place.h }}
-    >
+    <>
       <Box
-        component="span"
+        ref={ref}
+        component={onPick ? 'button' : to ? Link : 'div'}
+        {...(to && { to })}
+        {...(onPick && { type: 'button', onClick: onPick, 'aria-pressed': selected, autoFocus })}
+        title={title ?? name}
+        lang="en"
         sx={{
-          fontWeight: 600,
-          ...clamp(2),
-          overflowWrap: 'break-word',
-          hyphens: 'auto',
-        }}
-      >
-        {name}
-      </Box>
-      <Box
-        component="span"
-        sx={{
-          fontSize: '.93em',
-          whiteSpace: 'nowrap',
+          position: 'absolute',
+          boxSizing: 'border-box',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'center',
+          p: '0 .75rem',
+          font: 'inherit',
+          textDecoration: 'none',
+          lineHeight: 1.4,
+          textAlign: 'left',
           overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          color: selected ? color.on : color.light,
+          borderRadius: '6px',
+          border: `1px ${quiet ? 'dashed' : 'solid'} ${border}`,
+          background: selected ? color.accent : quiet ? color.zone : color.dark,
+          color: selected ? color.on : quiet ? color.light : color.ink,
+          ...((onPick || to) && {
+            cursor: 'pointer',
+            '&:not([aria-pressed="true"]):hover': { borderColor: color.light },
+          }),
         }}
+        style={{ left: place.x, top: place.y, width: place.w, height: place.h }}
       >
-        {detail}
+        <Box
+          component="span"
+          sx={{
+            fontWeight: 600,
+            ...clamp(2),
+            overflowWrap: 'break-word',
+            hyphens: 'auto',
+          }}
+        >
+          {name}
+        </Box>
+        <Box
+          component="span"
+          sx={{
+            fontSize: '.93em',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            color: selected ? color.on : color.light,
+          }}
+        >
+          {detail}
+        </Box>
       </Box>
-    </Box>
+      {selected && onPick && <GoToDetails place={place} />}
+    </>
   );
 }

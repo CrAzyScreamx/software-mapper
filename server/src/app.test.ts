@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
-import type { Settings } from 'shared/api';
+import { gunzipSync } from 'node:zlib';
+import type { EstimateAnswer, Settings } from 'shared/api';
 import { eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -13,6 +14,7 @@ import { writeFiles } from './facts/samples/write.ts';
 import { isPublic } from './github/app.ts';
 import { connectFakeApp, OWNER, WEBHOOK_SECRET } from './github/fake.ts';
 import { startFakeGitHub } from './github/testing.ts';
+import { settle } from './maps/spend.ts';
 import { addSpending, getClaudeAccess } from './settings/service.ts';
 
 // These belong to other parts and have their own tests.
@@ -101,13 +103,13 @@ test('from the setup code to a signed-in owner', async () => {
   expect((await call('POST', '/api/setup', { code })).status).toBe(403);
 
   const wrong = await call('GET', '/api/github/created?code=good&state=guess');
-  expect(wrong.headers.get('location')).toMatch(/^\/\?error=/);
+  expect(wrong.headers.get('location')).toBe('/?error=setupEnded');
   expect(await db.$count(owner)).toBe(0);
   const back = `/api/github/created?code=good&state=${started.state ?? ''}`;
   expect((await call('GET', back)).headers.get('location')).toBe(
     `${env.GITHUB_URL}/apps/software-mapper-test/installations/new`,
   );
-  expect((await call('GET', back)).headers.get('location')).toMatch(/^\/\?error=/);
+  expect((await call('GET', back)).headers.get('location')).toBe('/?error=setupEnded');
   const [saved] = await db.select().from(githubApp);
   expect(JSON.stringify(saved)).not.toMatch(/PRIVATE KEY|client-secret|webhook-secret/);
 
@@ -128,7 +130,7 @@ test('setup that fails on GitHub makes no owner, and a new code works', async ()
   github.creator = { ...OWNER, type: 'Organization' };
   const started = (await json(call('POST', '/api/setup', { code: await setupCode() }))) as { state: string };
   const refused = await call('GET', `/api/github/created?code=good&state=${started.state}`);
-  expect(refused.headers.get('location')).toContain('organization');
+  expect(refused.headers.get('location')).toBe('/?error=organization');
   expect(await db.$count(owner)).toBe(0);
   const lines = vi.mocked(console.log).mock.calls.map((line) => String(line[0]));
   const printed = lines.find((line) => line.startsWith('Setup code: ')) ?? '';
@@ -139,14 +141,23 @@ test('refuses every other GitHub account, and a sign-in this browser did not sta
   await connectFakeApp(db);
   github.account = 8;
   const other = await signIn();
-  expect(other.headers.get('location')).toContain('not+the+owner');
+  expect(other.headers.get('location')).toBe('/?error=notOwner');
   expect(cookieOf(other, 'mapper_session')).toBe('');
   github.account = OWNER.id;
   const foreign = await call('GET', '/api/auth/callback?code=good&state=x', undefined, {
     cookie: 'mapper_state=y',
   });
-  expect(foreign.headers.get('location')).toMatch(/^\/\?error=/);
-  expect((await call('GET', '/api/auth/callback?code=good')).headers.get('location')).toMatch(/^\/\?error=/);
+  expect(foreign.headers.get('location')).toBe('/?error=signInEnded');
+  expect((await call('GET', '/api/auth/callback?code=good')).headers.get('location')).toBe(
+    '/?error=signInEnded',
+  );
+  const login = await call('GET', '/api/auth/login');
+  const state = new URL(login.headers.get('location') ?? '').searchParams.get('state') ?? '';
+  github.down = true;
+  const down = await call('GET', `/api/auth/callback?code=good&state=${state}`, undefined, {
+    cookie: cookieOf(login, 'mapper_state'),
+  });
+  expect(down.headers.get('location')).toBe('/?error=github');
   expect(await db.$count(sessions)).toBe(0);
 });
 
@@ -203,10 +214,10 @@ test('lists, estimates, maps once and deletes a repository', async () => {
   expect(await json(call('GET', '/api/repositories/available'))).toEqual([
     { githubId: 1, name: 'ada/shop', lines: 1, cost: 0.01 },
   ]);
-  expect(await json(call('GET', '/api/repositories/available/1/estimate'))).toMatchObject({
-    githubId: 1,
-    cost: 0.5,
-  });
+  await vi.waitFor(async () => {
+    const answer = await json(call('GET', '/api/repositories/available/1/estimate'));
+    expect(answer as EstimateAnswer).toMatchObject({ state: 'ready', estimate: { githubId: 1, cost: 0.5 } });
+  }, 10_000);
   expect((await call('GET', '/api/repositories/available/2/estimate')).status).toBe(404);
 
   expect((await call('POST', '/api/repositories', { githubId: 1, limit: 5 })).status).toBe(409);
@@ -223,6 +234,27 @@ test('lists, estimates, maps once and deletes a repository', async () => {
   expect(await db.$count(jobs)).toBe(0);
   const bad = await call('DELETE', '/api/repositories/1');
   expect([bad.status, Object.keys((await json(bad)) as object)]).toEqual([400, ['error']]);
+});
+
+test('money held for calls under way stays in the month when their map is deleted', async () => {
+  await asOwner();
+  const id = await mapShop();
+  await db.update(builds).set({ reserved: 0.33 });
+  const [build] = await db.select().from(builds);
+  const spent = async () => ((await json(call('GET', '/api/settings'))) as Settings).spending.spent;
+  const before = await spent();
+  expect((await call('DELETE', `/api/repositories/${id}`)).status).toBe(204);
+  expect((await spent()) - before).toBeCloseTo(0.33);
+  // The call ends after all, and cost less.
+  await db.transaction((tx) => settle(tx, build?.id ?? '', 0.33, 0.1, null));
+  expect((await spent()) - before).toBeCloseTo(0.1);
+});
+
+test('answers are compressed for browsers', async () => {
+  await asOwner();
+  const answer = await call('GET', '/api/settings', undefined, { 'accept-encoding': 'gzip' });
+  expect(answer.headers.get('content-encoding')).toBe('gzip');
+  expect(JSON.parse(gunzipSync(await answer.arrayBuffer()).toString())).toHaveProperty('spending');
 });
 
 test('an agent token opens its own repository, until a new one replaces it', async () => {

@@ -57,14 +57,7 @@ export function GitHubSection({ github, repositories, onDeleted }: Props) {
             >
               <Box
                 component="span"
-                title={repository.name}
-                sx={{
-                  width: '11rem',
-                  flex: 'none',
-                  fontWeight: 600,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
+                sx={{ width: '16rem', flex: 'none', fontWeight: 600, overflowWrap: 'anywhere' }}
               >
                 {repository.name}
               </Box>

@@ -1,7 +1,8 @@
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Link from '@mui/material/Link';
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link as RouterLink } from 'react-router-dom';
 import type { Build } from 'shared/api';
 import { PageHeader } from '../components/PageHeader.tsx';
 import { LoadFailed, Loading, PageState } from '../components/PageState.tsx';
@@ -11,8 +12,10 @@ import { buildText, isRunning, lostText } from '../features/build/buildText.ts';
 import { ComponentsMap } from '../features/map/ComponentsMap.tsx';
 import { useAction } from '../hooks/useAction.ts';
 import { useApi } from '../hooks/useApi.ts';
+import { useJustEnded } from '../hooks/useJustEnded.ts';
 import { useRepository, versionOf } from '../hooks/useShell.ts';
 import { api } from '../lib/api.ts';
+import { money } from '../lib/format.ts';
 import { color } from '../lib/palette.ts';
 import { apiPath, paths } from '../lib/paths.ts';
 
@@ -27,6 +30,7 @@ export function BuildPage() {
 function BuildView() {
   const { repositoryId, repository, reloadRepositories } = useRepository();
   const path = apiPath(repositoryId, '/build');
+  const justEnded = useJustEnded(repository?.status);
   const {
     data: build,
     error,
@@ -34,7 +38,7 @@ function BuildView() {
     setData,
   } = useApi<Build>(
     path,
-    (now) => (isRunning(now) || isEnding(now) ? 2_000 : null),
+    (now) => (isRunning(now) || (justEnded && isEnding(now)) ? 2_000 : null),
     // An update can start while the last build is on the screen.
     versionOf(repository),
   );
@@ -109,12 +113,19 @@ function BuildView() {
               Stop build
             </Button>
           ) : state === 'done' && !lost ? (
-            <Button variant="contained" component={Link} to={paths.map(repositoryId)} disabled={!mapReady}>
+            <Button
+              variant="contained"
+              component={RouterLink}
+              to={paths.map(repositoryId)}
+              disabled={!mapReady}
+            >
               Open map
             </Button>
           ) : (
             <Button variant="contained" disabled={action.busy} onClick={change('continue')}>
-              Continue build
+              {build.continueAdds > 0
+                ? `Continue, up to ${money(build.continueAdds)} more`
+                : 'Continue build'}
             </Button>
           )}
         </Box>
@@ -135,16 +146,32 @@ function BuildView() {
       {problem && (
         <Box sx={{ p: '.4rem 1.4rem 0' }}>
           <Problem>{problem}</Problem>
+          {/* Not the build's own limit, so Continue alone changes nothing. */}
+          {state === 'limit' && build.continueAdds === 0 && (
+            <Link component={RouterLink} to="/settings#spending">
+              Open Settings
+            </Link>
+          )}
         </Box>
       )}
       <Box sx={{ flex: 1, minHeight: 0 }}>
         {build.map.components.length > 0 ? (
           <ComponentsMap map={build.map} linkTo={(id) => paths.component(repositoryId, id)} />
         ) : (
-          <PageState title={isRunning(build) ? 'The map fills in here' : 'Nothing is mapped yet'}>
-            {isRunning(build)
-              ? 'Systems and components appear as soon as the code is read and grouped. You can leave this page.'
-              : 'The build ended before any part was finished.'}
+          <PageState
+            title={
+              build.waitingFor
+                ? 'Another repository goes first'
+                : isRunning(build)
+                  ? 'The map fills in here'
+                  : 'Nothing is mapped yet'
+            }
+          >
+            {build.waitingFor
+              ? 'Repositories are built one at a time. This one starts by itself. You can leave this page.'
+              : isRunning(build)
+                ? 'Systems and components appear as soon as the code is read and grouped. You can leave this page.'
+                : 'The build ended before any part was finished.'}
           </PageState>
         )}
       </Box>

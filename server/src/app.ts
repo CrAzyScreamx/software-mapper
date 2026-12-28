@@ -4,6 +4,7 @@ import type { ApiError } from 'shared/api';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { compress } from 'hono/compress';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { requireAgent } from './auth/agent-token.ts';
@@ -55,6 +56,8 @@ export function createApp(db: Db, web = WEB): Hono {
       strictTransportSecurity: env.PUBLIC_URL.startsWith('https:'),
     }),
   );
+
+  app.use(compress());
 
   // Before the origin check, because GitHub is not a browser. Its signature takes that place.
   app.route('/api/github/webhook', webhookRoutes(db));

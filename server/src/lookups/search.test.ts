@@ -1,16 +1,16 @@
 import { fileURLToPath } from 'node:url';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { beforeAll, expect, test, vi } from 'vitest';
 import { createApp } from '../app.ts';
 import { createAgentToken } from '../auth/agent-token.ts';
 import { testDb } from '../db/testing.ts';
-import { components, files, lookups, repositories } from '../db/schema.ts';
+import { chunks, components, files, lookups, repositories } from '../db/schema.ts';
 import { readFacts } from '../facts/read.ts';
 import { writeSample } from '../facts/samples/write.ts';
 import { makeUnits } from '../maps/group.ts';
 import { refreshComponents, saveFacts, saveGrouping } from '../maps/store.ts';
 import { saveOwnText } from '../maps/view.ts';
-import { indexComponent, indexFiles } from './index.ts';
+import { embedMissing, indexComponent, saveChunks, saveTexts } from './index.ts';
 import { answerQuestion, readLookups, writeAnswer } from './lookup.ts';
 
 // The real search model, kept in the data folder so it is downloaded only once.
@@ -136,15 +136,16 @@ async function makeMap(sample: 'shop' | 'booking', plan: string[][]): Promise<st
       .set({ explanation })
       .where(and(eq(files.repositoryId, id), eq(files.path, file.path)));
   }
-  await indexFiles(db, id, new AbortController().signal, () => Promise.resolve());
+  await saveChunks(db, id, new AbortController().signal);
   for (const [name = '', explanation = ''] of plan) {
     const [component] = await db
       .update(components)
       .set({ explanation })
       .where(and(eq(components.repositoryId, id), eq(components.name, name)))
       .returning();
-    await indexComponent(db, component?.id ?? '');
+    await saveTexts(db, component?.id ?? '');
   }
+  await embedMissing(db, { repositoryId: id });
   return id;
 }
 
@@ -212,11 +213,7 @@ const UNSEEN: typeof QUESTIONS = [
 ];
 
 /** Known misses. When one starts to work its test fails, and it can be taken off this list. */
-const MISSES = new Set([
-  'Which discount do long stays get?',
-  'How much money comes back when a guest cancels?',
-  'Which header limits do we check before sign in attempts are blocked?',
-]);
+const MISSES = new Set(['Which discount do long stays get?']);
 
 const check = async (
   repository: 'shop' | 'booking',
@@ -233,11 +230,19 @@ const all = [...QUESTIONS, ...UNSEEN];
 test.each(all.filter(([, question]) => !MISSES.has(question)))('%s: %s', check);
 test.fails.each(all.filter(([, question]) => MISSES.has(question)))('known miss, %s: %s', check);
 
+const callOf = (question: string): object => ({
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'tools/call',
+  params: { name: 'lookup', arguments: { question } },
+});
+
 /** One call the way an agent makes it: straight to the tool, without a session. */
 async function askAsAgent(
   slug: string,
   token: string,
   question: string,
+  body: object = callOf(question),
 ): Promise<{ status: number; text: string }> {
   const response = await createApp(db).request(`/mcp/${slug}`, {
     method: 'POST',
@@ -247,12 +252,7 @@ async function askAsAgent(
       Accept: 'application/json, text/event-stream',
       'MCP-Protocol-Version': '2025-06-18',
     },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name: 'lookup', arguments: { question } },
-    }),
+    body: JSON.stringify(body),
   });
   return { status: response.status, text: await response.text() };
 }
@@ -284,6 +284,58 @@ test('an agent gets its answer over MCP, only from the repository of its token, 
   expect((await readLookups(db, maps.shop)).some((lookup) => lookup.question === 'charge_card')).toBe(false);
 });
 
+test('a list of calls in one request is refused, and only the newest lookups are kept', async () => {
+  const token = (await createAgentToken(db, maps.booking))?.token ?? '';
+  const calls = [callOf('charge_card'), callOf('charge_card')];
+  const before = await db.$count(lookups);
+  expect((await askAsAgent('booking', token, '', calls)).status).toBe(400);
+  expect(await db.$count(lookups)).toBe(before);
+
+  await db.insert(lookups).values(
+    Array.from({ length: 230 }, (_, i) => ({
+      repositoryId: maps.booking,
+      question: `old ${i}`,
+      askedAt: new Date(Date.UTC(2020, 0, 1, 0, i)),
+    })),
+  );
+  const shop = await db.$count(lookups, eq(lookups.repositoryId, maps.shop));
+  await answerQuestion(db, maps.booking, 'charge_card');
+  expect(await db.$count(lookups, eq(lookups.repositoryId, maps.booking))).toBe(200);
+  expect(await db.$count(lookups, eq(lookups.repositoryId, maps.shop))).toBe(shop);
+  expect((await readLookups(db, maps.booking))[0]?.question).toBe('charge_card');
+});
+
+test('until the meaning is read, lookups go by names and text', async () => {
+  const own = eq(chunks.repositoryId, maps.booking);
+  await db.update(chunks).set({ embedding: null }).where(own);
+  const ask = async (question: string) =>
+    (await answerQuestion(db, maps.booking, question)).answer?.name ?? null;
+  expect(await ask('charge_card')).toBe('Payments');
+  expect(await ask('How is a room checked for overlapping dates?')).toBe('Rooms');
+  expect(await ask('How are values cached in Redis?')).toBe('Core');
+  expect(await ask('How do we sync with Salesforce?')).toBeNull();
+  await embedMissing(db, { repositoryId: maps.booking });
+  expect(await db.$count(chunks, and(own, isNull(chunks.embedding)))).toBe(0);
+  expect(await ask('How do refunds work?')).toBe('Payments');
+});
+
+test('a file full of different words on one line can be searched', async () => {
+  const word = (i: number): string => `${i.toString(36)}a-b${i.toString(36)}`;
+  const line = Array.from({ length: 45_000 }, (_, i) => word(i + 50_000)).join(' ');
+  const content = `const words = '😀${line}';${'\n'.repeat(3000)}export const end = 1;\n`;
+  const [file] = await db
+    .insert(files)
+    .values({ repositoryId: maps.shop, path: 'zz/words.ts', lines: 3001, hash: 'w', content })
+    .returning();
+  await saveChunks(db, maps.shop, new AbortController().signal);
+  const pieces = await db
+    .select()
+    .from(chunks)
+    .where(eq(chunks.fileId, file?.id ?? ''));
+  expect(pieces.length).toBeGreaterThan(0);
+  await db.delete(files).where(eq(files.id, file?.id ?? ''));
+});
+
 test('a key pasted into a question is not kept', async () => {
   const secret = ['gh', 'p_q8Zr2LmX0vTn5KcW7yBd3HsJ9fGa4PeU12'].join('');
   await answerQuestion(db, maps.shop, `Why does ${secret} fail to sign in?`);
@@ -306,7 +358,7 @@ test("an owner's words are what is found and answered", async () => {
     text: 'The carrier pigeon desk: birds take the letters.',
     version: email?.codeHash ?? '',
   });
-  await indexComponent(db, email?.id ?? '');
+  await indexComponent(db, maps.shop, email?.id ?? '');
   const { answer } = await answerQuestion(db, maps.shop, 'Where are the carrier pigeons?');
   expect(answer).toMatchObject({
     name: 'Email',
@@ -333,7 +385,7 @@ test('a text cut through an emoji is still answered', async () => {
     .where(and(eq(components.repositoryId, maps.shop), eq(components.name, 'Cart')));
   const text = `Zebra crossing. ${'x'.repeat(3983)}😀 end`;
   await saveOwnText(db, maps.shop, cart?.id ?? '', { text, version: cart?.codeHash ?? '' });
-  await indexComponent(db, cart?.id ?? '');
+  await indexComponent(db, maps.shop, cart?.id ?? '');
   const { answer } = await answerQuestion(db, maps.shop, 'zebra\0crossing');
   expect(answer?.explanation).toHaveLength(4000);
 });

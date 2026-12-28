@@ -3,6 +3,7 @@ import ButtonBase from '@mui/material/ButtonBase';
 import type { ReactNode } from 'react';
 import { Form, Link, matchPath, useLocation, useNavigation } from 'react-router-dom';
 import type { Repository } from 'shared/api';
+import { fileName } from '../lib/format.ts';
 import { color } from '../lib/palette.ts';
 import { paths } from '../lib/paths.ts';
 import { Logo } from './Logo.tsx';
@@ -29,14 +30,15 @@ type ItemProps = {
   dim?: boolean;
   nested?: boolean;
   name: string;
+  title?: string;
   children?: ReactNode;
 };
 
-const Item = ({ to, on, dim = false, nested = false, name, children }: ItemProps) => (
+const Item = ({ to, on, dim = false, nested = false, name, title = name, children }: ItemProps) => (
   <ButtonBase
     component={Link}
     to={to}
-    title={name}
+    title={title}
     {...(on && { 'aria-current': 'page' })}
     sx={[itemStyle(on, dim), nested && { pl: '1.6rem' }]}
   >
@@ -103,7 +105,12 @@ export function Sidebar({ repositories }: { repositories: Repository[] }) {
           const here = open?.params.id === id;
           return (
             <Box key={id} sx={{ display: 'contents' }}>
-              <Item to={mappedAt ? paths.map(id) : paths.build(id)} on={here && page === 'build'} name={name}>
+              <Item
+                to={mappedAt ? paths.map(id) : paths.build(id)}
+                on={here && page === 'build'}
+                name={fileName(name)}
+                title={name}
+              >
                 <StatusIcon status={status} />
               </Item>
               {here && mappedAt && (

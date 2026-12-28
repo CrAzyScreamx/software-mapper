@@ -16,7 +16,7 @@ Status: Pending, In progress, Done, Blocked.
 | 5. Lookups | An agent asks a question and gets a useful answer | 6 of 6 | Done |
 | 6. Web app | Every chosen page, working with real data | 9 of 10 | In progress |
 | 7. Staying up to date | Maps follow the main branch | 4 of 4 | Done |
-| 8. Review | Three review rounds and one QA round | 1 of 4 | In progress |
+| 8. Review | Three review rounds and one QA round | 2 of 4 | In progress |
 | 9. Release | Someone else can install and trust it | 0 of 5 | Pending |
 | 10. Containers | The app and database start with one command | 0 of 1 | Pending |
 
@@ -111,8 +111,8 @@ Status: Pending, In progress, Done, Blocked.
 | # | Task | What it does | Status |
 |---|---|---|---|
 | 8.1 | Review round 1 | Bugs and security in every part; fix what is confirmed | Done |
-| 8.2 | Review round 2 | How the parts work together, limits and failures; fix what is confirmed | In progress |
-| 8.3 | Review round 3 | Fresh look at the fixes, simplicity and match with plan.md | Pending |
+| 8.2 | Review round 2 | How the parts work together, limits and failures; fix what is confirmed | Done |
+| 8.3 | Review round 3 | Fresh look at the fixes, simplicity and match with plan.md | In progress |
 | 8.4 | QA round | Use the running app as the owner and as an agent, against the design | Pending |
 
 ## 9. Release

@@ -3,6 +3,8 @@ export type Piece = { startLine: number; endLine: number; names: string; text: s
 
 const MOST_LINES = 60;
 const FEW_LINES = 12;
+/** Postgres refuses more than 1 MB of search data for one piece, and lines can be very long. */
+const MOST_CHARACTERS = 100_000;
 
 /** `getUserName` and `user_name` as words, so a question in plain English finds them. */
 export function words(name: string): string {
@@ -14,7 +16,10 @@ export function words(name: string): string {
     .toLowerCase();
 }
 
-/** Cuts a file at its functions and classes. Together the pieces hold every line once. */
+// A cut through an emoji leaves half a character, which Postgres refuses.
+const cut = (text: string): string => text.slice(0, MOST_CHARACTERS).toWellFormed();
+
+/** Cuts a file at its functions and classes. Together the pieces hold every line once, unless one is extremely long. */
 export function cutFile(path: string, content: string, symbols: Range[]): Piece[] {
   const lines = content.replace(/\n$/, '').split('\n');
   const starts = [...new Set([1, ...symbols.map((symbol) => symbol.startLine)])]
@@ -47,7 +52,12 @@ export function cutFile(path: string, content: string, symbols: Range[]): Piece[
     if (!text.trim()) return [];
     const names = [path, ...(inside[at] ?? [])];
     return [
-      { startLine: start, endLine: end, names: `${names.join(' ')} ${names.map(words).join(' ')}`, text },
+      {
+        startLine: start,
+        endLine: end,
+        names: cut(`${names.join(' ')} ${names.map(words).join(' ')}`),
+        text: cut(text),
+      },
     ];
   });
 }

@@ -1,16 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { expect, test, vi } from 'vitest';
 import { fakeClaude } from '../claude/fake.ts';
 import { builds, chunks, components, connections, files, spending, symbols } from '../db/schema.ts';
 import { writeFiles, writeSample } from '../facts/samples/write.ts';
+import { NoRetry } from '../jobs/queue.ts';
+import { embed } from '../lookups/embed.ts';
 import { explained, GOOD, good, mapTools } from './testing.ts';
 import { readBuild, readCodeMap, readComponent, useClaudeText } from './view.ts';
 
 vi.mock('../lookups/embed.ts', () => ({
-  embed: (texts: string[]) => Promise.resolve(texts.map(() => new Array<number>(384).fill(0.05))),
+  embed: vi.fn((texts: string[]) => Promise.resolve(texts.map(() => new Array<number>(384).fill(0.05)))),
 }));
 
 const { db, newRepository, run, buildOf } = await mapTools();
@@ -52,6 +54,40 @@ test('a build ends with a whole map, whose connections come from the parser', as
   expect(
     map.links.some((link) => link.from === idOf('apps api src') && link.to === idOf('apps api src db')),
   ).toBe(false);
+});
+
+test('everything is explained and found by its words before the slow part of the search starts', async () => {
+  const id = await newRepository();
+  const dir = await writeSample('shop');
+  const seen: { state?: string; done: boolean; pieces: number; minutesLeft?: number | null }[] = [];
+  vi.mocked(embed).mockImplementation(async (texts) => {
+    const build = await buildOf(id);
+    const parts = await db.select().from(components).where(eq(components.repositoryId, id));
+    seen.push({
+      state: build?.state,
+      done: parts.every((part) => part.state === 'done' && part.explanation !== ''),
+      pieces: await db.$count(chunks, eq(chunks.repositoryId, id)),
+      minutesLeft: build?.minutesLeft,
+    });
+    if (seen.length === 2) throw new Error('The model broke.');
+    return texts.map(() => new Array<number>(384).fill(0.05));
+  });
+  await writeFiles(
+    Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`many/f${i}.ts`, `export const v${i} = ${i};`])),
+    dir,
+  );
+  await expect(run(id, dir, await fakeClaude(good))).rejects.toThrow('The model broke.');
+  expect(seen).toMatchObject([
+    { state: 'indexing', done: true, minutesLeft: null },
+    { state: 'indexing', done: true, minutesLeft: 1 },
+  ]);
+  expect(seen[0]?.pieces).toBeGreaterThan(90);
+  // The next run pays nothing and reads only the rest.
+  const again = await fakeClaude(good);
+  await run(id, dir, again);
+  expect(await again.calls()).toEqual([]);
+  expect(await buildOf(id)).toMatchObject({ state: 'done', minutesLeft: null });
+  expect(await db.$count(chunks, isNull(chunks.embedding))).toBe(0);
 });
 
 test('no secret reaches Claude or the database', async () => {
@@ -121,9 +157,11 @@ test('files read only in part are counted, and very long names are cut', async (
   const dir = await writeFiles({
     'broken.py': 'def ok():\n    pass\n\ndef (((:\n',
     'long.ts': `export function ${long}() {}`,
+    'types.d.ts': 'export type A = 1;',
+    'made.ts': '// @generated\nexport const a = 1;',
   });
   await run(id, dir, await fakeClaude(good));
-  expect(await readBuild(db, id)).toMatchObject({ state: 'done', misreadFiles: 1 });
+  expect(await readBuild(db, id)).toMatchObject({ state: 'done', misreadFiles: 1, leftOutFiles: 2 });
   const names = (await db.select().from(symbols).where(eq(symbols.repositoryId, id))).map((row) => row.name);
   expect(names.sort()).toEqual([long.slice(0, 200), 'ok']);
 });
@@ -134,7 +172,10 @@ test('answers that make no sense are never used', async () => {
   const missing = await fakeClaude(
     `export default () => ({ output: { systems: [{ name: 'A', explanation: '', components: [{ name: 'B', ids: [0, 0, 99] }] }] } })`,
   );
-  await expect(run(id, dir, missing)).rejects.toThrow('no usable grouping');
+  // Tried again by the worker, it would be paid for three times over.
+  const failed = run(id, dir, missing);
+  await expect(failed).rejects.toThrow('no usable grouping');
+  await expect(failed).rejects.toBeInstanceOf(NoRetry);
   expect(await missing.calls()).toHaveLength(2);
 
   const empty = await fakeClaude(

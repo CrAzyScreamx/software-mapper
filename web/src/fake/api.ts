@@ -3,6 +3,7 @@ import type {
   CodeMap,
   ComponentDetail,
   Explanation,
+  FileDetail,
   Lookup,
   Repository,
   Settings,
@@ -104,7 +105,7 @@ function buildOf(map: CodeMap, state: Build['state'], percent: number): Build {
           ? ('explaining' as const)
           : ('waiting' as const),
   }));
-  const { systems, links, files } = map;
+  const { systems, links } = map;
   return {
     state,
     percent,
@@ -113,8 +114,11 @@ function buildOf(map: CodeMap, state: Build['state'], percent: number): Build {
     minutesLeft: (100 - percent) / 10,
     weeklyUse: null,
     misreadFiles: 0,
+    leftOutFiles: 0,
+    waitingFor: null,
+    continueAdds: state === 'limit' ? 4 : 0,
     error: null,
-    map: { systems, components, links, files },
+    map: { systems, components, links },
   };
 }
 
@@ -186,6 +190,15 @@ function snippetOf(part: Part, index: number): Snippet {
   };
 }
 
+const filesOf = (part: Part): FileDetail[] =>
+  part.files.map((file, i) => ({
+    id: `${part.id}/${file.name}`,
+    path: part.folder + file.name,
+    lines: file.lines,
+    explanation: i ? file.text : 'The main file of this component.',
+    snippet: snippetOf(part, i),
+  }));
+
 function detailOf({ map, parts, explanations }: Store, id: string): ComponentDetail | null {
   const part = parts.find((candidate) => candidate.id === id);
   if (!part) return null;
@@ -199,13 +212,8 @@ function detailOf({ map, parts, explanations }: Store, id: string): ComponentDet
     uses: part.uses.map((other) => short(sure(parts.find((candidate) => candidate.id === other)))),
     usedBy: parts.filter((other) => other.uses.includes(id)).map(short),
     outside: outside[id] ?? [],
-    files: part.files.map((file, i) => ({
-      id: `${id}/${file.name}`,
-      path: part.folder + file.name,
-      lines: file.lines,
-      explanation: i ? file.text : 'The main file of this component.',
-      snippet: snippetOf(part, i),
-    })),
+    fileCount: part.files.length,
+    files: filesOf(part).slice(0, 20),
   };
 }
 
@@ -268,7 +276,7 @@ export function createFakeApi(scenario: Scenario = 'normal') {
       store.build = {
         ...buildOf(store.map, 'reading', 3),
         minutesLeft: null,
-        map: { systems: [], components: [], links: [], files: [] },
+        map: { systems: [], components: [], links: [] },
       };
     if (store.repository.id === 'legacy-import')
       store.build = {
@@ -332,7 +340,7 @@ export function createFakeApi(scenario: Scenario = 'normal') {
       const stop = rest === 'build/stop';
       store.build = {
         ...buildOf(map, stop ? 'stopped' : 'explaining', build.percent),
-        limit: build.state === 'limit' ? build.limit * 2 : build.limit,
+        limit: build.limit + build.continueAdds,
       };
       store.repository = { ...store.repository, status: stop ? 'stopped' : 'building' };
       return ok(store.build);
@@ -341,6 +349,16 @@ export function createFakeApi(scenario: Scenario = 'normal') {
     const detail = detailOf(store, id);
     if (!detail) return fail(404, 'This component is no longer in the map.');
     if (!action) return ok(detail);
+    if (action === 'files') {
+      const all = filesOf(sure(store.parts.find((part) => part.id === id))).filter(({ path }) =>
+        path.toLowerCase().includes((query.get('q') ?? '').toLowerCase()),
+      );
+      const start = Number(query.get('after') ?? 0);
+      return ok({
+        files: all.slice(start, start + 25),
+        next: all.length > start + 25 ? String(start + 25) : null,
+      });
+    }
     const old = detail.explanation;
     const claudeText = old.suggestion ?? sure(store.parts.find((part) => part.id === id)).text;
     const next: Explanation =
@@ -397,7 +415,7 @@ export function createFakeApi(scenario: Scenario = 'normal') {
         ['src/data', 3300],
       ].map(([folder, lines]) => ({ path: folder, lines }));
       return chosen
-        ? ok({ ...chosen, folders })
+        ? ok({ state: 'ready', estimate: { ...chosen, folders } })
         : fail(404, 'GitHub no longer lets this app read that repository.');
     }
     if (path.startsWith('/settings')) {

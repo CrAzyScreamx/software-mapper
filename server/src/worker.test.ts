@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { HTTPException } from 'hono/http-exception';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { builds, jobs, repositories } from './db/schema.ts';
 import { testDb } from './db/testing.ts';
@@ -6,7 +7,7 @@ import { checkForCommits } from './github/check.ts';
 import { copyRepository } from './github/copy.ts';
 import { connectFakeApp } from './github/fake.ts';
 import { startFakeGitHub } from './github/testing.ts';
-import { claim, continueBuild, enqueue, noteCommit, renew, stopBuild } from './jobs/queue.ts';
+import { claim, continueBuild, enqueue, NoRetry, noteCommit, renew, stopBuild } from './jobs/queue.ts';
 import { reserve } from './maps/spend.ts';
 import { setMonthlyLimit } from './settings/service.ts';
 import { startWorker, type Runs } from './worker.ts';
@@ -70,7 +71,9 @@ const start = async (runs: Partial<Runs>) => {
 };
 const until = (status: string) =>
   vi.waitFor(async () => {
-    expect((await repository())?.status).toBe(status);
+    // The reason of a failed try, because the log is silent here.
+    const tries = (await db.select().from(jobs)).map((job) => `${job.status}: ${job.error ?? 'no error'}`);
+    expect((await repository())?.status, tries.join()).toBe(status);
   }, 30_000);
 
 test('builds, then updates once for a new commit however often it is reported', async () => {
@@ -243,4 +246,25 @@ test('a failing job is tried three times, then the owner sees why', async () => 
   expect(build).toHaveBeenCalledTimes(3);
   expect((await repository())?.error).toBe('Claude did not answer.');
   expect((await allBuilds())[0]).toMatchObject({ state: 'failed', error: 'Claude did not answer.' });
+});
+
+test.each<[string, Error]>([
+  ['a run says that trying again is useless', new NoRetry('No use.')],
+  ['the repository itself is the reason', new HTTPException(409, { message: 'No use.' })],
+])('a job is not tried again when %s', async (_, error) => {
+  const build = vi.fn<Runs['build']>(() => Promise.reject(error));
+  await start({ build });
+  await until('failed');
+  expect(build).toHaveBeenCalledTimes(1);
+  expect((await repository())?.error).toBe('No use.');
+});
+
+test.each([
+  ['GitHub is down.', 'GitHub is down.'],
+  [null, 'The server stopped three times while working on this.'],
+])('after too many tries the owner sees the last known reason: %s', async (error, shown) => {
+  await db.update(jobs).set({ attempts: 3, error });
+  await start({});
+  await until('failed');
+  expect((await repository())?.error).toBe(shown);
 });

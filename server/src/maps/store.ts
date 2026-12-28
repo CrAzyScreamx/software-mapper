@@ -7,12 +7,13 @@ import {
   connections,
   files,
   outsideConnections,
+  repositories,
   symbols,
   systems,
 } from '../db/schema.ts';
 import { isTest } from '../facts/read.ts';
 import type { Facts, FileFacts } from '../facts/read.ts';
-import { nearestBy } from './group.ts';
+import { nearestIn } from './group.ts';
 import type { Grouping } from './group.ts';
 import type { Tx } from './spend.ts';
 
@@ -121,6 +122,8 @@ export async function saveFacts(tx: Tx, repositoryId: string, facts: Facts): Pro
     for (const row of rows) idOf.set(row.path, row.id);
   });
 
+  await tx.update(repositories).set({ leftOutFiles: facts.leftOut }).where(eq(repositories.id, repositoryId));
+
   // Symbols and connections are cheap to make, and a change in one file can alter those of another.
   await tx.delete(connections).where(eq(connections.repositoryId, repositoryId));
   await tx.delete(symbols).where(eq(symbols.repositoryId, repositoryId));
@@ -222,17 +225,22 @@ export async function refreshComponents(tx: Tx, repositoryId: string): Promise<v
   const folders = all.flatMap((component) =>
     component.folders.map((path) => ({ path, componentId: component.id })),
   );
+  const inFolders = nearestIn(folders, (folder) => folder.path);
+  const nearPlaced = nearestIn(placed, (file) => file.path);
+  const found = new Map<string, string[]>();
   for (const file of rows) {
     if (file.componentId !== null) continue;
-    const place = nearestBy(file.path, folders, (f) => f.path) ?? nearestBy(file.path, placed, (f) => f.path);
-    const componentId = place?.componentId ?? all[0]?.id;
+    const componentId = (inFolders(file.path) ?? nearPlaced(file.path))?.componentId ?? all[0]?.id;
     if (!componentId) continue;
     file.componentId = componentId;
-    await tx.update(files).set({ componentId }).where(eq(files.id, file.id));
+    found.set(componentId, [...(found.get(componentId) ?? []), file.id]);
   }
+  for (const [componentId, ids] of found)
+    await inParts(ids, 1000, (part) => tx.update(files).set({ componentId }).where(inArray(files.id, part)));
 
+  const byComponent = Map.groupBy(rows, (file) => file.componentId);
   for (const component of all) {
-    const own = rows.filter((file) => file.componentId === component.id);
+    const own = byComponent.get(component.id) ?? [];
     if (own.length === 0 && component.ownerText === null) {
       await tx.delete(components).where(eq(components.id, component.id));
       continue;

@@ -43,8 +43,9 @@ export async function startServer(
   return {
     stop: async () => {
       stopChecks();
-      server.close();
       await worker.stop();
+      // Last, because the port keeps a second server from starting while calls to Claude are still under way.
+      server.close();
     },
   };
 }

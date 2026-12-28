@@ -66,7 +66,10 @@ function makeServer(db: Db, repositoryId: string): McpServer {
 
 /** Mounted behind the check of the agent token, which sets `repositoryId`. */
 export const mcpRoutes = (db: Db) =>
-  new Hono<AgentEnv>().all('/:repository', (c) => {
+  new Hono<AgentEnv>().all('/:repository', async (c) => {
+    // One request can hold a list of thousands of questions, which would keep the search busy for hours.
+    if ((await c.req.raw.clone().text()).trimStart().startsWith('['))
+      throw new HTTPException(400, { message: 'Send one call at a time.' });
     const repositoryId = c.get('repositoryId');
     return createMcpHandler(() => makeServer(db, repositoryId), {
       onerror: (error) => {

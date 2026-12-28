@@ -1,16 +1,19 @@
 import { and, desc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../db/client.ts';
-import { builds, jobs, repositories } from '../db/schema.ts';
+import { builds, components, jobs, repositories } from '../db/schema.ts';
 
 export type Job = typeof jobs.$inferSelect;
 type Build = typeof builds.$inferSelect;
 type Repository = typeof repositories.$inferSelect;
 type Connection = Pick<Db, 'select' | 'insert' | 'update'>;
 
+/** Trying again would end the same way, so the job fails at once. */
+export class NoRetry extends Error {}
+
 const MAX_ATTEMPTS = 3;
 const LEASE = sql`now() + interval '2 minutes'`;
-const ACTIVE: Build['state'][] = ['queued', 'reading', 'grouping', 'explaining'];
+const ACTIVE: Build['state'][] = ['queued', 'reading', 'grouping', 'explaining', 'indexing'];
 
 export const isActive = (build: Build): boolean => ACTIVE.includes(build.state);
 
@@ -33,11 +36,33 @@ export async function isWaiting(db: Connection, repositoryId: string): Promise<b
   return open.length > 0 && open.every((job) => job.status === 'queued');
 }
 
+/** Name of the other repository whose job runs now, while a job of this one is due. */
+export async function waitingFor(db: Connection, repositoryId: string): Promise<string | null> {
+  const due = sql`exists (select 1 from ${jobs} own where own.repository_id = ${repositoryId} and own.status = 'queued' and own.run_after <= now())`;
+  const running = await db
+    .select({ id: repositories.id, name: repositories.name })
+    .from(jobs)
+    .innerJoin(repositories, eq(repositories.id, jobs.repositoryId))
+    .where(and(eq(jobs.status, 'running'), due));
+  if (running.some((one) => one.id === repositoryId)) return null;
+  return running[0]?.name ?? null;
+}
+
+/**
+ * Continuing after the build's own limit allows the same amount again. Not after the monthly limit or Claude's own: more
+ * room in this build doesn't help there, and would add up with each try. The words come from reserve() in maps/spend.ts.
+ */
+export const continueAdds = (
+  build: Pick<Build, 'state' | 'error'>,
+  repository: Pick<Repository, 'buildLimit'>,
+): number =>
+  build.state === 'limit' && build.error?.endsWith('for this build.') ? repository.buildLimit : 0;
+
 /**
  * Everything here locks the repository before its jobs and builds. Otherwise two of them can block each other, or both
  * queue a job. This kind of lock lets a running build go on adding rows that point at the repository.
  */
-async function lockRepository(db: Connection, id: string): Promise<Repository | undefined> {
+export async function lockRepository(db: Connection, id: string): Promise<Repository | undefined> {
   const [found] = await db.select().from(repositories).where(eq(repositories.id, id)).for('no key update');
   return found;
 }
@@ -145,11 +170,7 @@ export async function continueBuild(db: Db, repositoryId: string): Promise<void>
         state: 'queued',
         error: null,
         finishedAt: null,
-        // Continuing allows the same amount again. Not after the monthly limit or Claude's own: more room in this
-        // build doesn't help there, and would add up with each try. The words come from reserve() in maps/spend.ts.
-        ...(build.state === 'limit' && build.error?.endsWith('for this build.')
-          ? { limit: sql`${builds.limit} + ${repository.buildLimit}` }
-          : {}),
+        limit: sql`${builds.limit} + ${continueAdds(build, repository)}`,
       })
       .where(eq(builds.id, build.id));
     await tx
@@ -162,12 +183,13 @@ export async function continueBuild(db: Db, repositoryId: string): Promise<void>
 
 // ---- For the worker
 
-/** At start: this is the only server, so jobs still marked as running lost their worker. */
+/** At start: this is the only server, so jobs and parts still marked as under way lost their worker. */
 export async function releaseAll(db: Db): Promise<void> {
   await db
     .update(jobs)
     .set({ leaseUntil: sql`now()` })
     .where(eq(jobs.status, 'running'));
+  await db.update(components).set({ state: 'waiting' }).where(eq(components.state, 'explaining'));
 }
 
 /**
@@ -293,14 +315,22 @@ export async function release(db: Db, job: Job): Promise<void> {
   });
 }
 
-/** Tries again after 30 seconds, then 2 minutes, then gives up. `message` is shown to the owner. */
-export async function fail(db: Db, job: Job, message: string): Promise<void> {
+/**
+ * Tries again after 30 seconds, then 2 minutes, then gives up. It counts from the start when more parts are explained
+ * than at the last failure, since long builds meet more short faults. `message` is shown to the owner.
+ */
+export async function fail(db: Db, job: Job, message: string, final = false): Promise<void> {
   await db.transaction(async (tx) => {
     await lockRepository(tx, job.repositoryId);
-    if (job.attempts < MAX_ATTEMPTS) {
-      const wait = 30 * 4 ** (job.attempts - 1);
+    const partsDone = await tx.$count(
+      components,
+      and(eq(components.repositoryId, job.repositoryId), eq(components.state, 'done')),
+    );
+    const attempts = partsDone > job.partsDone ? 1 : job.attempts;
+    if (!final && attempts < MAX_ATTEMPTS) {
+      const wait = 30 * 4 ** (attempts - 1);
       const runAfter = sql`now() + make_interval(secs => ${wait})`;
-      await requeue(tx, job, { error: message, runAfter }, message);
+      await requeue(tx, job, { error: message, runAfter, attempts, partsDone }, message);
       return;
     }
     const rows = await tx.update(jobs).set({ status: 'failed', error: message }).where(mine(job)).returning();
@@ -338,8 +368,8 @@ export async function beginJob(db: Db, job: Job): Promise<Repository | undefined
     if (repository === undefined || owned === undefined) return undefined;
     const build = await newestBuild(tx, job.repositoryId);
     if (build === undefined) throw new Error('This repository has no build to run.');
-    const goesOn = isActive(build) || build.state === 'failed';
-    if (job.kind === 'update' && !(build.kind === 'update' && goesOn))
+    // At its limit too: the server can stop between saving that and closing the job.
+    if (job.kind === 'update' && !(build.kind === 'update' && build.state !== 'done'))
       await tx
         .insert(builds)
         .values({ repositoryId: repository.id, kind: 'update', limit: repository.buildLimit });

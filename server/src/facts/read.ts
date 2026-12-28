@@ -22,6 +22,7 @@ export type Facts = {
   connections: ConnectionFact[];
   misread: number;
   unresolved: number;
+  leftOut: number;
 };
 
 const PYTHON_BUILTIN = new Set(
@@ -68,18 +69,23 @@ function outsideNames(code: string, packages: Set<string>): string[] {
  */
 export async function readFacts(dir: string, steps: Steps = NO_STEPS): Promise<Facts> {
   const paths = await listPaths(dir, steps);
-  const sources = await readSources(dir, paths, steps);
+  const { sources, leftOut } = await readSources(dir, paths, steps);
   steps.at(null);
-  // Python and scripts are looked up among the files on the map only, so no connection points at a skipped file.
   const settings = paths.filter((p) =>
     /(?:^|\/)(?:[jt]sconfig[^/]*\.json|package\.json|pyproject\.toml|setup\.(?:py|cfg)|requirements\.txt)$/.test(
       p,
     ),
   );
-  const known = [...new Set([...sources.map((s) => s.path), ...settings])];
+  const onMap = new Set(sources.map((source) => source.path));
+  const known = [...new Set([...onMap, ...settings])];
   const inScripts = await scriptModules(known, (path) => readClean(dir, path), steps);
   steps.at(null);
   const inPython = pythonModules(known);
+  // A settings file can be code that was left out, such as a generated setup.py. No connection may point at it.
+  const find: ModuleFinder = (from, module) => {
+    const target = (isPython(from) ? inPython : inScripts)(from, module);
+    return target && 'file' in target && !onMap.has(target.file) ? null : target;
+  };
   const linked = new Map<string, Linked>();
   const files: FileFacts[] = [];
   const connections = new Map<string, ConnectionFact>();
@@ -109,7 +115,7 @@ export async function readFacts(dir: string, steps: Steps = NO_STEPS): Promise<F
   for (const source of sources) {
     steps.at(source.path);
     const parsed = await parseFile(source.path, source.code);
-    const link = linkImports(source, parsed, isPython(source.path) ? inPython : inScripts);
+    const link = linkImports(source, parsed, find);
     linked.set(source.path, link.file);
     unresolved += link.unresolved;
     for (const target of link.targets)
@@ -136,6 +142,7 @@ export async function readFacts(dir: string, steps: Steps = NO_STEPS): Promise<F
     connections: [...connections.values()],
     misread: files.filter((f) => f.misread).length,
     unresolved,
+    leftOut,
   };
 }
 

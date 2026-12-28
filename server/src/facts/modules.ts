@@ -76,13 +76,13 @@ export async function scriptModules(
   const near = (path: string): string | null => {
     const clean = inside('', path).replace(/\/$/, '');
     if (clean.startsWith('..')) return null;
-    const direct = ENDINGS.map((ending) => (clean ? clean + ending : ending.slice(1))).find(
-      (p) => all.has(p) && /\.[cm]?[jt]sx?$/.test(p),
-    );
+    // Settings files such as package.json are in the list too, and they are not on the map.
+    const isCode = (p: string): boolean => all.has(p) && /\.[cm]?[jt]sx?$/.test(p);
+    const direct = ENDINGS.map((ending) => (clean ? clean + ending : ending.slice(1))).find(isCode);
     if (direct) return direct;
     // TypeScript files are imported by the name of the JavaScript they become.
     const typescript = clean.replace(/\.([cm]?)js(x?)$/, '.$1ts$2');
-    return all.has(typescript) ? typescript : all.has(`${typescript}x`) ? `${typescript}x` : null;
+    return [typescript, `${typescript}x`].find(isCode) ?? null;
   };
 
   async function readAliases(path: string, folder: string, seen: Set<string>): Promise<void> {

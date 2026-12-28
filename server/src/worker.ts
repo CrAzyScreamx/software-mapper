@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DrizzleQueryError, eq } from 'drizzle-orm';
+import { HTTPException } from 'hono/http-exception';
 import type { Db } from './db/client.ts';
 import { repositories } from './db/schema.ts';
 import { copyRepository } from './github/copy.ts';
@@ -8,6 +9,7 @@ import {
   claim,
   fail,
   finish,
+  NoRetry,
   prepareBuild,
   release,
   releaseAll,
@@ -61,9 +63,9 @@ export async function startWorker(
 }
 
 async function runJob(db: Db, runs: Runs, job: Job, shutdown: AbortSignal, pollMs: number): Promise<void> {
-  // The first claim counts as attempt 1, so a fourth means that three workers died on this job.
+  // The first claim counts as attempt 1, so after a fourth the worker died on at least the last try.
   if (job.attempts > 3) {
-    await fail(db, job, 'The server stopped three times while working on this.');
+    await fail(db, job, job.error ?? 'The server stopped three times while working on this.');
     return;
   }
   const lost = new AbortController();
@@ -100,7 +102,9 @@ async function runJob(db: Db, runs: Runs, job: Job, shutdown: AbortSignal, pollM
       return;
     }
     console.error(`Job ${job.id} (${job.kind}) failed, attempt ${job.attempts}:`, error);
-    await fail(db, job, describe(error));
+    // 409 is how the copy says that the repository itself is the reason, for example its size.
+    const final = error instanceof NoRetry || (error instanceof HTTPException && error.status === 409);
+    await fail(db, job, describe(error), final);
   } finally {
     clearInterval(heartbeat);
     await settleStopped(db, job);

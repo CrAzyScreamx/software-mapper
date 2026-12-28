@@ -24,7 +24,14 @@ import { color } from '../../lib/palette.ts';
 import { paths } from '../../lib/paths.ts';
 import { mono } from '../../theme.ts';
 
-const schema = z.object({ limit: amount });
+/** More than one step can cost, so a stopped build always gets further. The server checks the same. */
+const LEAST = 0.5;
+const schema = z.object({
+  limit: amount.refine(
+    (text) => Number(text) >= LEAST,
+    `Enter at least ${money(LEAST)}. A lower limit can stop the build before its first step.`,
+  ),
+});
 
 type Props = { estimate: Estimate; settings: Settings };
 

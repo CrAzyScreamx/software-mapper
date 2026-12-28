@@ -126,6 +126,14 @@ test('a build starts with the chosen limit, stops and continues', async () => {
   expect(screen.getByLabelText<HTMLInputElement>('Spending limit ($)').value).toBe('3.00');
   type('Spending limit ($)', '0');
   await screen.findByText('Enter an amount above 0.');
+  type('Spending limit ($)', '0.49');
+  await screen.findByText('Enter at least $0.50. A lower limit can stop the build before its first step.');
+  await click('button', 'Build map');
+  expect(router.state.location.pathname).toBe('/new/1');
+  type('Spending limit ($)', '0.50');
+  await waitFor(() => {
+    expect(screen.queryByText(/Enter at least/)).toBeNull();
+  });
   type('Spending limit ($)', '1');
   await screen.findByText(/This is below the estimate/);
   await click('button', 'Build map');

@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { createAgentToken } from '../auth/agent-token.ts';
+import { LEAST_LIMIT } from '../claude/price.ts';
 import type { Db } from '../db/client.ts';
 import { env } from '../env.ts';
 import { validate } from '../validate.ts';
@@ -10,7 +11,7 @@ import { readEstimate } from './estimate.ts';
 import { deleteMap, readAvailable, readRepositories, startMap } from './service.ts';
 
 const githubId = z.coerce.number().int().positive();
-const LIMIT = 'The limit must be more than $0 and at most $100,000.';
+const LIMIT = `The limit must be at least $${LEAST_LIMIT.toFixed(2)} and at most $100,000.`;
 const id = validate('param', z.object({ id: z.uuid() }));
 
 export const repositoryRoutes = (db: Db) =>
@@ -26,7 +27,7 @@ export const repositoryRoutes = (db: Db) =>
         'json',
         z.object({
           githubId: z.number().int().positive(),
-          limit: z.number(LIMIT).positive(LIMIT).max(100_000, LIMIT),
+          limit: z.number(LIMIT).min(LEAST_LIMIT, LIMIT).max(100_000, LIMIT),
         }),
       ),
       async (c) => c.json(await startMap(db, c.req.valid('json')), 201),

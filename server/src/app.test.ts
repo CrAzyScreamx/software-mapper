@@ -361,13 +361,19 @@ test('a repository that GitHub blocks is left out, but a list of only those is a
   expect((await call('GET', '/api/repositories/available')).status).toBe(502);
 });
 
+test('health needs no sign-in, but a working database', async () => {
+  expect((await app.request('/health')).status).toBe(200);
+  vi.spyOn(db, 'execute').mockRejectedValueOnce(new Error('gone'));
+  expect((await app.request('/health')).status).toBe(500);
+});
+
 test('wrong values are explained in a whole sentence', async () => {
   await asOwner();
   for (const [method, path, body] of [
     ['PUT', '/api/settings/limit', { limit: 200_000 }],
     ['PUT', '/api/settings/limit', { limit: null }],
     ['PUT', '/api/settings/claude', { access: 'apiKey', value: 'short' }],
-    ['POST', '/api/repositories', { githubId: 1, limit: 0 }],
+    ['POST', '/api/repositories', { githubId: 1, limit: 0.49 }],
   ] as const) {
     const answer = await call(method, path, body);
     expect(answer.status).toBe(400);

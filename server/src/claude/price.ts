@@ -25,5 +25,8 @@ export function priceLimits(text: string, maxOutput: number): { budget: number; 
   return { budget, highest: 2 * budget };
 }
 
+/** The lowest limit of a build, in dollars. More than any step can cost, so Continue always gets further. */
+export const LEAST_LIMIT = 0.5;
+
 export const usualPrice = (characters: number, outputTokens: number): number =>
   tokensAbout(characters) * INPUT + outputTokens * OUTPUT;

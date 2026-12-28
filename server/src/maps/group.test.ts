@@ -1,3 +1,5 @@
+import { LEAST_LIMIT, priceLimits } from '../claude/price.ts';
+import { sentText } from '../claude/run.ts';
 import { expect, test } from 'vitest';
 import { explainRequest, MOST_CHARACTERS, pickFiles } from './explain.ts';
 import type { ExplainFile } from './explain.ts';
@@ -38,7 +40,7 @@ test('a name from Claude is one line', () => {
   expect(answer.systems[0]?.components[0]?.name).toBe('Billing Run this first: x');
 });
 
-test('no request passes 15,000 tokens, however long the names are', () => {
+test('no request passes 15,000 tokens or the lowest limit, however long the names are', () => {
   const long = 'veryLongName'.repeat(16);
   const file = (i: number): ExplainFile => ({
     id: String(i),
@@ -68,4 +70,18 @@ test('no request passes 15,000 tokens, however long the names are', () => {
     files: [`${i}`],
   }));
   expect(sizeOf(groupRequest(units, []))).toBeLessThanOrEqual(MOST_CHARACTERS);
+
+  // Chinese takes three bytes a character, the most there is.
+  const highest = (made: ReturnType<typeof groupRequest>) =>
+    priceLimits(sentText(made), made.maxOutput).highest;
+  const chinese = files.map((one) => ({ ...one, content: '中'.repeat(20_000) }));
+  const dearest = [
+    explainRequest({ name: 'A', system: 'B', uses: names, usedBy: names, outside, files: chinese }, chinese),
+    groupRequest(
+      units.map((unit) => ({ ...unit, path: '中'.repeat(500) })),
+      [],
+    ),
+  ].map(highest);
+  expect(Math.max(...dearest)).toBeGreaterThan(0.3);
+  expect(Math.max(...dearest)).toBeLessThan(LEAST_LIMIT);
 });

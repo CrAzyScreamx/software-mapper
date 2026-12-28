@@ -1,0 +1,63 @@
+# Settings come from .env, see .env.example. Start with: docker compose up -d
+name: software-mapper
+
+services:
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?Fill in PUBLIC_URL in .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Fill in ENCRYPTION_KEY in .env}
+      DATABASE_URL: postgres://mapper:${POSTGRES_PASSWORD:?Fill in POSTGRES_PASSWORD in .env}@db:5432/mapper
+    ports:
+      # Only this computer can reach it. A reverse proxy adds https and opens it to others.
+      - ${BIND_ADDRESS:-127.0.0.1}:${PORT:-8787}:8787
+    volumes:
+      - data:/data
+    # Ends what git and Claude Code leave behind, and passes the stop signal on.
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Stopping waits for the calls to Claude that are already paid for.
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  db:
+    image: pgvector/pgvector:0.8.5-pg18-trixie
+    environment:
+      POSTGRES_USER: mapper
+      POSTGRES_DB: mapper
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Fill in POSTGRES_PASSWORD in .env}
+    volumes:
+      # Since Postgres 18 the volume belongs here, not in the data folder below it.
+      - database:/var/lib/postgresql
+    healthcheck:
+      # With an address, because the first start also runs a short-lived server that has none.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, mapper, -d, mapper]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+    user: postgres
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+volumes:
+  database:
+  data:

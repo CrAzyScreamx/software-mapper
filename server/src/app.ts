@@ -59,6 +59,12 @@ export function createApp(db: Db, web = WEB): Hono {
 
   app.use(compress());
 
+  // For Docker and other watchers. It says nothing about the owner, so it needs no sign-in.
+  app.get('/health', async (c) => {
+    await db.execute('select 1');
+    return c.json({ ok: true });
+  });
+
   // Before the origin check, because GitHub is not a browser. Its signature takes that place.
   app.route('/api/github/webhook', webhookRoutes(db));
 

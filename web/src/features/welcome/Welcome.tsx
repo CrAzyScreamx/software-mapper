@@ -1,0 +1,50 @@
+import Box from '@mui/material/Box';
+import Typography from '@mui/material/Typography';
+import type { ReactNode } from 'react';
+import { Logo } from '../../components/Logo.tsx';
+import { Problem } from '../../components/Problem.tsx';
+import { color } from '../../lib/palette.ts';
+import { ComponentsMap } from '../map/ComponentsMap.tsx';
+import { example } from './example.ts';
+
+type Props = { title: string; sentence: string; children: ReactNode };
+
+/** The page before sign-in. The server sends failures from GitHub's pages back here as `?error=`. */
+export function Welcome({ title, sentence, children }: Props) {
+  const error = new URLSearchParams(window.location.search).get('error') ?? '';
+  return (
+    <Box
+      component="main"
+      sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 30rem) minmax(0, 1fr)', height: '100vh' }}
+    >
+      <title>{`${title} · Software Mapper`}</title>
+      <Box sx={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', p: '0 4rem' }}>
+        <Box sx={{ fontSize: '1.5rem', lineHeight: 1.5 }}>
+          <Logo />
+        </Box>
+        <Typography
+          component="h1"
+          sx={{
+            m: '.6em 0 .3em',
+            fontSize: '2.1rem',
+            fontWeight: 650,
+            letterSpacing: '-.02em',
+            lineHeight: 1.15,
+          }}
+        >
+          Software Mapper
+        </Typography>
+        <Typography sx={{ mb: '2rem', color: color.light, fontSize: '1.1rem' }}>{sentence}</Typography>
+        {children}
+        <Box sx={{ mt: '.6rem' }}>
+          <Problem>{error}</Problem>
+        </Box>
+      </Box>
+      <Box aria-hidden="true" sx={{ display: 'flex', alignItems: 'center', p: '3rem', minWidth: 0 }}>
+        <Box sx={{ width: '100%', height: '76vh' }}>
+          <ComponentsMap map={example} selected="payments" />
+        </Box>
+      </Box>
+    </Box>
+  );
+}

@@ -1,0 +1,197 @@
+import type { Build, CodeMap, ComponentDetail, Explanation, Snippet } from 'shared/api';
+import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { HTTPException } from 'hono/http-exception';
+import type { Db } from '../db/client.ts';
+import { components, connections, files, repositories, symbols, systems } from '../db/schema.ts';
+import { newestBuild } from '../jobs/queue.ts';
+import { toRepository } from '../repositories/service.ts';
+import { readLinks, readOutside } from './links.ts';
+
+const SNIPPET_LINES = 40;
+
+export async function readMap(db: Db, repositoryId: string): Promise<Omit<CodeMap, 'repository'>> {
+  // One moment in time, so a file never points at a component that isn't in the answer.
+  return db.transaction(
+    async (tx) => ({
+      systems: await tx
+        .select({ id: systems.id, name: systems.name, explanation: systems.explanation })
+        .from(systems)
+        .where(eq(systems.repositoryId, repositoryId))
+        .orderBy(asc(systems.position)),
+      components: await tx
+        .select({
+          id: components.id,
+          systemId: components.systemId,
+          name: components.name,
+          lines: components.lines,
+          state: components.state,
+        })
+        .from(components)
+        .where(eq(components.repositoryId, repositoryId))
+        .orderBy(asc(components.position)),
+      links: await readLinks(tx, repositoryId),
+      files: await tx
+        .select({
+          id: files.id,
+          componentId: sql<string>`${files.componentId}`,
+          path: files.path,
+          lines: files.lines,
+        })
+        .from(files)
+        .where(and(eq(files.repositoryId, repositoryId), isNotNull(files.componentId)))
+        .orderBy(asc(files.path)),
+    }),
+    { isolationLevel: 'repeatable read', accessMode: 'read only' },
+  );
+}
+
+export async function readCodeMap(db: Db, repositoryId: string): Promise<CodeMap> {
+  const [repository] = await db.select().from(repositories).where(eq(repositories.id, repositoryId));
+  if (!repository) throw new HTTPException(404, { message: 'This repository has no map.' });
+  return { repository: toRepository(repository), ...(await readMap(db, repositoryId)) };
+}
+
+export async function readBuild(db: Db, repositoryId: string): Promise<Build> {
+  const build = await newestBuild(db, repositoryId);
+  if (!build) throw new HTTPException(404, { message: 'This repository has no build.' });
+  const { state, percent, spent, limit, minutesLeft, weeklyUse, error } = build;
+  return {
+    state,
+    percent,
+    spent,
+    limit,
+    minutesLeft,
+    weeklyUse,
+    error,
+    map: await readMap(db, repositoryId),
+  };
+}
+
+type ComponentRow = typeof components.$inferSelect;
+
+const toExplanation = (row: ComponentRow): Explanation => ({
+  text: row.ownerText ?? row.explanation,
+  writtenBy: row.ownerText === null ? 'claude' : 'owner',
+  suggestion:
+    row.ownerText !== null && row.ownerSawHash !== row.explainedHash && row.explanation
+      ? row.explanation
+      : null,
+});
+
+const missing = (): HTTPException => new HTTPException(404, { message: 'This component is not on the map.' });
+
+const oneComponent = (repositoryId: string, componentId: string) =>
+  and(eq(components.id, componentId), eq(components.repositoryId, repositoryId));
+
+export async function readComponent(
+  db: Db,
+  repositoryId: string,
+  componentId: string,
+): Promise<ComponentDetail> {
+  const [found] = await db
+    .select({ component: components, system: { id: systems.id, name: systems.name } })
+    .from(components)
+    .innerJoin(systems, eq(systems.id, components.systemId))
+    .where(oneComponent(repositoryId, componentId));
+  if (!found) throw missing();
+  const { component, system } = found;
+  const names = new Map(
+    (
+      await db
+        .select({ id: components.id, name: components.name })
+        .from(components)
+        .where(eq(components.repositoryId, repositoryId))
+    ).map((row) => [row.id, row.name]),
+  );
+  const links = await readLinks(db, repositoryId);
+  const named = (ids: string[]): { id: string; name: string }[] =>
+    ids.flatMap((id) => ({ id, name: names.get(id) ?? '' }));
+  const own = await db
+    .select()
+    .from(files)
+    .where(eq(files.componentId, componentId))
+    .orderBy(asc(files.path));
+  const starts = await mainSymbols(
+    db,
+    own.map((file) => file.id),
+  );
+  return {
+    id: component.id,
+    name: component.name,
+    system,
+    lines: component.lines,
+    explanation: toExplanation(component),
+    uses: named(links.filter((link) => link.from === componentId).map((link) => link.to)),
+    usedBy: named(links.filter((link) => link.to === componentId).map((link) => link.from)),
+    outside: await readOutside(db, componentId),
+    files: own.map(({ id, path, lines, explanation, content }) => ({
+      id,
+      path,
+      lines,
+      explanation,
+      snippet: snippetOf(id, path, content, starts.get(id)),
+    })),
+  };
+}
+
+type Range = { startLine: number; endLine: number };
+
+/** For each file, the function or class that is used most from elsewhere, or else the longest. */
+async function mainSymbols(db: Db, fileIds: string[]): Promise<Map<string, Range>> {
+  if (fileIds.length === 0) return new Map();
+  const uses = sql<number>`coalesce(sum(${connections.weight}), 0)::int`;
+  const rows = await db
+    .select({ fileId: symbols.fileId, startLine: symbols.startLine, endLine: symbols.endLine })
+    .from(symbols)
+    .leftJoin(connections, eq(connections.toSymbolId, symbols.id))
+    .where(inArray(symbols.fileId, fileIds))
+    .groupBy(symbols.id)
+    .orderBy(asc(uses), asc(sql`${symbols.endLine} - ${symbols.startLine}`));
+  return new Map(rows.map(({ fileId, ...range }) => [fileId, range]));
+}
+
+function snippetOf(
+  fileId: string,
+  path: string,
+  content: string,
+  range: Range = { startLine: 1, endLine: Infinity },
+): Snippet {
+  const lines = content.replace(/\n$/, '').split('\n');
+  const code = lines
+    .slice(range.startLine - 1, Math.min(range.endLine, range.startLine - 1 + SNIPPET_LINES))
+    .join('\n');
+  return { fileId, path, startLine: range.startLine, code };
+}
+
+async function change(
+  db: Db,
+  repositoryId: string,
+  componentId: string,
+  values: Parameters<ReturnType<Db['update']>['set']>[0],
+): Promise<Explanation> {
+  const [row] = await db
+    .update(components)
+    .set(values)
+    .where(oneComponent(repositoryId, componentId))
+    .returning();
+  if (!row) throw missing();
+  return toExplanation(row);
+}
+
+export const saveOwnText = (
+  db: Db,
+  repositoryId: string,
+  componentId: string,
+  text: string,
+): Promise<Explanation> =>
+  change(db, repositoryId, componentId, {
+    ownerText: text,
+    ownerSawHash: sql`${components.explainedHash}`,
+    ownerEditedAt: new Date(),
+  });
+
+export const keepOwnText = (db: Db, repositoryId: string, componentId: string): Promise<Explanation> =>
+  change(db, repositoryId, componentId, { ownerSawHash: sql`${components.explainedHash}` });
+
+export const useClaudeText = (db: Db, repositoryId: string, componentId: string): Promise<Explanation> =>
+  change(db, repositoryId, componentId, { ownerText: null, ownerSawHash: null, ownerEditedAt: null });

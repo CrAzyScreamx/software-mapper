@@ -1,0 +1,64 @@
+import type { Estimate } from 'shared/api';
+import { usualPrice } from '../claude/price.ts';
+import { linesPerFolder, listPaths, readSources } from '../facts/files.ts';
+import { isTest } from '../facts/read.ts';
+import { CODE_CHARACTERS, TEST_CHARACTERS } from './explain.ts';
+import { makeUnits } from './group.ts';
+
+const CHARACTERS_PER_LINE = 34;
+const MOST_COMPONENTS = 64;
+const MOST_TEST_COMPONENTS = 3;
+
+type Size = { units: number; files: number; characters: number };
+
+/** Set from two real builds of `ky` (36,783 lines): seven of its eight components cost $0.19. */
+function price(code: Size, tests: Size): number {
+  if (code.files + tests.files === 0) return 0;
+  const explaining = ({ files, characters }: Size, components: number, room: number): number =>
+    components === 0
+      ? 0
+      : components *
+        usualPrice(
+          Math.min(characters / components, room * 0.8) + 2500,
+          500 + 25 * Math.min(60, files / components),
+        );
+  const units = code.units + tests.units;
+  const total =
+    usualPrice(units * 60 + 1500, units * 5 + 600) +
+    explaining(
+      code,
+      Math.min(MOST_COMPONENTS, Math.ceil(Math.max(code.units / 3, code.files / 9))),
+      CODE_CHARACTERS,
+    ) +
+    explaining(tests, Math.min(MOST_TEST_COMPONENTS, Math.ceil(tests.units / 10)), TEST_CHARACTERS);
+  return Math.ceil(total * 100) / 100;
+}
+
+/** From a real copy. Reads the files, asks Claude nothing. */
+export async function estimateBuild(dir: string): Promise<Pick<Estimate, 'lines' | 'cost' | 'folders'>> {
+  const sources = await readSources(dir, await listPaths(dir));
+  const units = makeUnits(sources);
+  const size = (tests: boolean): Size => {
+    const files = sources.filter((file) => isTest(file.path) === tests);
+    return {
+      units: units.filter((unit) => unit.files.every(isTest) === tests).length,
+      files: files.length,
+      characters: files.reduce((sum, file) => sum + file.code.length, 0),
+    };
+  };
+  return {
+    lines: sources.reduce((sum, file) => sum + file.lines, 0),
+    cost: price(size(false), size(true)),
+    folders: linesPerFolder(sources),
+  };
+}
+
+/** For the list of repositories, where only the size is known. */
+export function guessCost(lines: number): number {
+  const files = Math.ceil(lines / 120);
+  const units = files <= 60 ? files : Math.min(200, Math.max(20, files / 5));
+  return price(
+    { units, files, characters: lines * CHARACTERS_PER_LINE },
+    { units: 0, files: 0, characters: 0 },
+  );
+}

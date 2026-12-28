@@ -1,0 +1,50 @@
+import type { Settings } from 'shared/api';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { Db } from '../db/client.ts';
+import { repositories } from '../db/schema.ts';
+import { getInstallUrl, listRepositories } from '../github/app.ts';
+import { validate } from '../validate.ts';
+import { chooseClaudeAccess, getSettings, saveClaudeAccess, setMonthlyLimit } from './service.ts';
+
+const access = z.enum(['apiKey', 'subscription']);
+
+async function readGitHub(db: Db): Promise<Settings['github']> {
+  const installUrl = await getInstallUrl(db);
+  try {
+    return { repositories: (await listRepositories(db)).length, installUrl };
+  } catch (error) {
+    // Settings must open while GitHub is down, so count the mapped ones instead.
+    console.error('Could not count repositories:', error instanceof Error ? error.message : error);
+    return { repositories: await db.$count(repositories), installUrl };
+  }
+}
+
+export const settingsRoutes = (db: Db) => {
+  const answer = async () => getSettings(db, await readGitHub(db));
+  return new Hono()
+    .get('/', async (c) => c.json(await answer()))
+    .put(
+      '/claude',
+      validate(
+        'json',
+        z.object({
+          access,
+          value: z.string().trim().min(20, 'is too short').max(500).regex(/^\S+$/, 'has spaces in it'),
+        }),
+      ),
+      async (c) => {
+        const { access, value } = c.req.valid('json');
+        await saveClaudeAccess(db, access, value);
+        return c.json(await answer());
+      },
+    )
+    .put('/claude/active', validate('json', z.object({ access })), async (c) => {
+      await chooseClaudeAccess(db, c.req.valid('json').access);
+      return c.json(await answer());
+    })
+    .put('/limit', validate('json', z.object({ limit: z.number().min(0).max(100_000) })), async (c) => {
+      await setMonthlyLimit(db, c.req.valid('json').limit);
+      return c.json(await answer());
+    });
+};

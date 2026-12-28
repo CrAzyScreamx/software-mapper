@@ -1,0 +1,378 @@
+{
+  "components": [
+    {
+      "id": "catalog",
+      "name": "Catalog",
+      "system": 0,
+      "lines": 2140,
+      "folder": "web/src/catalog/",
+      "keywords": "product products search browse filter catalog list",
+      "text": "Lists products and filters them in the browser. Adding an item hands it to Cart.\n\nSearch runs on the product list already in the browser, so typing never waits for the server.",
+      "uses": ["cart"],
+      "files": [
+        {
+          "name": "search.ts",
+          "lines": 610,
+          "text": "Lists products and filters them in the browser. Adding an item hands it to Cart.",
+          "keywords": "",
+          "at": 18,
+          "code": "export function filterProducts(all: Product[], q: Query) {\n  const words = q.text.toLowerCase().split(/\\s+/);\n  return all.filter((p) =>\n    words.every((w) => p.searchText.includes(w)) &&\n    (!q.inStock || p.stock > 0)\n  );\n}"
+        },
+        {
+          "name": "grid.tsx",
+          "lines": 890,
+          "text": "Draws the product grid and loads more as you scroll.",
+          "keywords": "grid scroll",
+          "at": 12,
+          "code": "export function ProductGrid({ products }: Props) {\n  const page = useInfinitePage(products, 24);\n  return page.map((p) => <ProductCard key={p.id} {...p} />);\n}"
+        },
+        {
+          "name": "filters.tsx",
+          "lines": 640,
+          "text": "Shows the filter panel and keeps the choices in the address bar.",
+          "keywords": "filters panel",
+          "at": 8,
+          "code": "export function Filters() {\n  const [params, setParams] = useSearchParams();\n  return <FilterForm value={params} onChange={setParams} />;\n}"
+        }
+      ]
+    },
+    {
+      "id": "cart",
+      "name": "Cart",
+      "system": 0,
+      "lines": 1180,
+      "folder": "web/src/cart/",
+      "keywords": "cart basket quantity add item save",
+      "text": "Keeps the basket in the browser and saves it to a draft order once the customer signs in.\n\nA customer who isn’t signed in keeps their basket on that device only.",
+      "uses": ["orders", "sessions"],
+      "files": [
+        {
+          "name": "store.ts",
+          "lines": 420,
+          "text": "Keeps the basket in the browser and saves it to a draft order once the customer signs in.",
+          "keywords": "",
+          "at": 32,
+          "code": "export async function saveCart(cart: Cart) {\n  const session = await getSession();\n  if (!session) return saveLocally(cart);\n  return api.put(\"/orders/draft\", {\n    items: cart.items,\n  });\n}"
+        },
+        {
+          "name": "drawer.tsx",
+          "lines": 510,
+          "text": "Shows the basket at the side of the page.",
+          "keywords": "drawer",
+          "at": 15,
+          "code": "export function CartDrawer() {\n  const { items } = useCart();\n  return <Drawer>{items.map(renderLine)}</Drawer>;\n}"
+        },
+        {
+          "name": "totals.ts",
+          "lines": 250,
+          "text": "Adds up the basket, including discounts.",
+          "keywords": "total totals discount",
+          "at": 5,
+          "code": "export function cartTotal(items: Item[]) {\n  return items.reduce((sum, i) => sum + i.price * i.qty, 0);\n}"
+        }
+      ]
+    },
+    {
+      "id": "checkout",
+      "name": "Checkout",
+      "system": 0,
+      "lines": 1960,
+      "folder": "web/src/checkout/",
+      "keywords": "checkout pay buy submit address purchase",
+      "text": "Collects the address and card, then asks Payments to charge the order.\n\nThe card number never reaches our server. Only a token from the card form does.",
+      "uses": ["cart", "payments", "sessions"],
+      "files": [
+        {
+          "name": "submit.ts",
+          "lines": 540,
+          "text": "Collects the address and card, then asks Payments to charge the order.",
+          "keywords": "",
+          "at": 24,
+          "code": "export async function submitCheckout(form: CheckoutForm) {\n  const session = await requireSession();\n  const cart = await loadCart(session.userId);\n  return api.post(\"/payments\", {\n    orderId: cart.orderId,\n    cardToken: form.cardToken,\n  });\n}"
+        },
+        {
+          "name": "form.tsx",
+          "lines": 980,
+          "text": "Draws the checkout form and checks each field.",
+          "keywords": "form field",
+          "at": 20,
+          "code": "export function CheckoutForm() {\n  const form = useForm<CheckoutFields>({ validate });\n  return <Form onSubmit={() => submitCheckout(form.values)} />;\n}"
+        },
+        {
+          "name": "address.ts",
+          "lines": 440,
+          "text": "Checks and tidies delivery addresses.",
+          "keywords": "delivery postcode",
+          "at": 9,
+          "code": "export function cleanAddress(a: Address): Address {\n  return { ...a, postcode: a.postcode.trim().toUpperCase() };\n}"
+        }
+      ]
+    },
+    {
+      "id": "sessions",
+      "name": "Sessions",
+      "system": 1,
+      "lines": 1420,
+      "folder": "api/sessions/",
+      "keywords": "session sessions login expired expire refresh token auth sign",
+      "text": "Signs people in and keeps them signed in. An expired session is swapped for a new one if its refresh token is still valid.\n\nOld refresh tokens stop working as soon as they are swapped.",
+      "uses": ["database"],
+      "files": [
+        {
+          "name": "refresh.py",
+          "lines": 380,
+          "text": "Signs people in and keeps them signed in. An expired session is swapped for a new one if its refresh token is still valid.",
+          "keywords": "",
+          "at": 41,
+          "code": "def refresh_session(token: str) -> Session:\n    old = sessions.find_by_refresh_token(token)\n    if old is None or old.refresh_expired():\n        raise SignInRequired()\n    new = Session.issue(user_id=old.user_id)\n    sessions.replace(old, new)\n    return new"
+        },
+        {
+          "name": "login.py",
+          "lines": 640,
+          "text": "Signs a person in with their email and password.",
+          "keywords": "password",
+          "at": 18,
+          "code": "def login(email: str, password: str) -> Session:\n    user = User.by_email(email)\n    if user is None or not user.check_password(password):\n        raise SignInRequired()\n    return Session.issue(user_id=user.id)"
+        },
+        {
+          "name": "models.py",
+          "lines": 400,
+          "text": "Describes how a session is stored.",
+          "keywords": "stored",
+          "at": 6,
+          "code": "class Session(Model):\n    user_id: int\n    refresh_token: str\n    expires_at: datetime"
+        }
+      ]
+    },
+    {
+      "id": "orders",
+      "name": "Orders",
+      "system": 1,
+      "lines": 3260,
+      "folder": "api/orders/",
+      "keywords": "order orders place stock draft status",
+      "text": "Turns a draft into a placed order, reserves the stock and tracks it until delivery.\n\nStock is reserved in the same step that saves the order, so two people can’t buy the last item.",
+      "uses": ["sessions", "payments", "database"],
+      "files": [
+        {
+          "name": "place.py",
+          "lines": 1240,
+          "text": "Turns a draft into a placed order, reserves the stock and tracks it until delivery.",
+          "keywords": "",
+          "at": 67,
+          "code": "def place_order(user: User, draft: Draft) -> Order:\n    with db.transaction():\n        reserve_stock(draft.items)\n        order = Order.from_draft(user, draft)\n        db.add(order)\n    payments.charge(order)\n    return order"
+        },
+        {
+          "name": "status.py",
+          "lines": 980,
+          "text": "Moves an order from placed to delivered.",
+          "keywords": "delivered shipped",
+          "at": 22,
+          "code": "def advance(order: Order, to: Status) -> None:\n    if to not in NEXT[order.status]:\n        raise InvalidStep(order.status, to)\n    order.status = to"
+        },
+        {
+          "name": "models.py",
+          "lines": 1040,
+          "text": "Describes orders and draft orders.",
+          "keywords": "draft",
+          "at": 10,
+          "code": "class Order(Model):\n    user_id: int\n    items: list[Item]\n    status: Status"
+        }
+      ]
+    },
+    {
+      "id": "payments",
+      "name": "Payments",
+      "system": 1,
+      "lines": 1890,
+      "folder": "api/payments/",
+      "keywords": "payment payments charge card refund retry money",
+      "text": "Charges cards and records the result. A repeated request for the same order never charges twice.\n\nAfter a successful charge it asks Invoices to create the PDF in the background. If that fails, the payment still stands.",
+      "uses": ["database", "invoices"],
+      "files": [
+        {
+          "name": "charge.py",
+          "lines": 720,
+          "text": "Charges cards and records the result. A repeated request for the same order never charges twice.",
+          "keywords": "",
+          "at": 29,
+          "code": "def charge(order: Order) -> Payment:\n    existing = Payment.for_order(order.id)\n    if existing:\n        return existing\n    result = gateway.charge(order.total, key=order.id)\n    queue.send(\"invoice.create\", order.id)\n    return Payment.record(order, result)"
+        },
+        {
+          "name": "refund.py",
+          "lines": 560,
+          "text": "Gives money back for a payment, in full or in part.",
+          "keywords": "refund refunds back",
+          "at": 14,
+          "code": "def refund(payment: Payment, amount: Money) -> Refund:\n    if amount > payment.refundable:\n        raise RefundTooLarge(payment.refundable)\n    result = gateway.refund(payment.ref, amount)\n    return Refund.record(payment, result)"
+        },
+        {
+          "name": "models.py",
+          "lines": 610,
+          "text": "Describes payments and refunds.",
+          "keywords": "record",
+          "at": 8,
+          "code": "class Payment(Model):\n    order_id: str\n    ref: str\n    refundable: Money"
+        }
+      ]
+    },
+    {
+      "id": "emails",
+      "name": "Emails",
+      "system": 2,
+      "lines": 760,
+      "folder": "worker/emails/",
+      "keywords": "email emails mail send notify template",
+      "text": "Sends order and invoice emails, and tries again when the mail provider is down.\n\nIt stops after five tries and leaves a record of the failure.",
+      "uses": ["database"],
+      "files": [
+        {
+          "name": "send.py",
+          "lines": 290,
+          "text": "Sends order and invoice emails, and tries again when the mail provider is down.",
+          "keywords": "",
+          "at": 15,
+          "code": "@retry(times=5, wait=\"exponential\")\ndef send_email(to: str, template: str, data: dict):\n    html = render(template, data)\n    message_id = mailer.send(to, html)\n    EmailLog.record(to, template, message_id)"
+        },
+        {
+          "name": "templates.py",
+          "lines": 310,
+          "text": "Fills in the text of each email.",
+          "keywords": "template templates",
+          "at": 11,
+          "code": "def render(template: str, data: dict) -> str:\n    return env.get_template(template + \".html\").render(data)"
+        },
+        {
+          "name": "log.py",
+          "lines": 160,
+          "text": "Remembers which emails were sent.",
+          "keywords": "sent",
+          "at": 7,
+          "code": "class EmailLog(Model):\n    to: str\n    template: str\n    message_id: str"
+        }
+      ]
+    },
+    {
+      "id": "invoices",
+      "name": "Invoices",
+      "system": 2,
+      "lines": 1120,
+      "folder": "worker/invoices/",
+      "keywords": "invoice invoices pdf tax receipt billing",
+      "text": "Creates a PDF invoice after each payment and passes it to Emails.\n\nInvoice numbers never repeat or skip.",
+      "uses": ["emails", "database"],
+      "files": [
+        {
+          "name": "create.py",
+          "lines": 430,
+          "text": "Creates a PDF invoice after each payment and passes it to Emails.",
+          "keywords": "",
+          "at": 22,
+          "code": "def create_invoice(order_id: str) -> Invoice:\n    order = db.get(Order, order_id)\n    invoice = Invoice.number_next(order)\n    invoice.pdf = render_pdf(invoice)\n    db.add(invoice)\n    send_email(order.email, \"invoice\", invoice.data())"
+        },
+        {
+          "name": "pdf.py",
+          "lines": 470,
+          "text": "Draws the invoice as a PDF.",
+          "keywords": "pdf",
+          "at": 16,
+          "code": "def render_pdf(invoice: Invoice) -> bytes:\n    page = Page(size=\"A4\")\n    page.table(invoice.lines)\n    return page.save()"
+        },
+        {
+          "name": "models.py",
+          "lines": 220,
+          "text": "Describes invoices and their numbers.",
+          "keywords": "number",
+          "at": 9,
+          "code": "class Invoice(Model):\n    order_id: str\n    number: int\n    pdf: bytes"
+        }
+      ]
+    },
+    {
+      "id": "database",
+      "name": "Database",
+      "system": 3,
+      "lines": 980,
+      "folder": "shared/db/",
+      "keywords": "database db sql transaction table query store",
+      "text": "Opens connections and transactions. Every Python service reads and writes through it.\n\nIf anything fails inside a transaction, nothing from it is saved.",
+      "uses": [],
+      "files": [
+        {
+          "name": "session.py",
+          "lines": 360,
+          "text": "Opens connections and transactions. Every Python service reads and writes through it.",
+          "keywords": "",
+          "at": 9,
+          "code": "@contextmanager\ndef transaction():\n    conn = pool.acquire()\n    try:\n        yield conn\n        conn.commit()\n    except Exception:\n        conn.rollback()\n        raise"
+        },
+        {
+          "name": "models.py",
+          "lines": 390,
+          "text": "The base every stored record builds on.",
+          "keywords": "base",
+          "at": 5,
+          "code": "class Model(Base):\n    id: Mapped[int] = primary_key()\n    created_at: Mapped[datetime] = now()"
+        },
+        {
+          "name": "migrate.py",
+          "lines": 230,
+          "text": "Updates the database when its structure changes.",
+          "keywords": "migrate migration",
+          "at": 12,
+          "code": "def migrate() -> None:\n    for step in pending_steps():\n        with transaction() as conn:\n            step.apply(conn)"
+        }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "question": "How do we refund a card?",
+      "component": "payments",
+      "file": 1,
+      "found": true
+    },
+    {
+      "question": "Where are expired sessions refreshed?",
+      "component": "sessions",
+      "file": 0,
+      "found": true
+    },
+    {
+      "question": "How is a card charged?",
+      "component": "payments",
+      "file": 0,
+      "found": true
+    },
+    {
+      "question": "Is there a limit on failed sign-ins?",
+      "component": "sessions",
+      "file": 0,
+      "found": false
+    },
+    {
+      "question": "Who sends the receipt email?",
+      "component": "emails",
+      "file": 0,
+      "found": true
+    },
+    {
+      "question": "What happens when stock runs out?",
+      "component": "orders",
+      "file": 0,
+      "found": true
+    },
+    {
+      "question": "Can an order skip a step?",
+      "component": "orders",
+      "file": 1,
+      "found": true
+    },
+    {
+      "question": "Can a customer be charged twice?",
+      "component": "payments",
+      "file": 0,
+      "found": true
+    }
+  ]
+}

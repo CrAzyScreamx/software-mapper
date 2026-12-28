@@ -1,0 +1,144 @@
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Link from '@mui/material/Link';
+import Typography from '@mui/material/Typography';
+import type { ReactNode } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import type { CodeMap, Component, ComponentDetail } from 'shared/api';
+import { Code } from '../../components/Code.tsx';
+import { Connections, Fact, type Target } from '../../components/Connections.tsx';
+import { Problem } from '../../components/Problem.tsx';
+import { useApi } from '../../hooks/useApi.ts';
+import { count, fileName, number, paragraphs } from '../../lib/format.ts';
+import { color } from '../../lib/palette.ts';
+import { apiPath, paths } from '../../lib/paths.ts';
+import { mono } from '../../theme.ts';
+import { linksOf, systemLinks } from './links.ts';
+
+const Heading = ({ name, detail, code = false }: { name: string; detail: string; code?: boolean }) => (
+  <>
+    <Typography variant="h2" sx={{ mb: '.1rem', overflowWrap: 'anywhere' }}>
+      {name}
+    </Typography>
+    <Box
+      sx={{
+        color: color.light,
+        overflowWrap: 'anywhere',
+        ...(code && { fontFamily: mono, fontSize: '.93rem' }),
+      }}
+    >
+      {detail}
+    </Box>
+  </>
+);
+const Text = ({ children }: { children: ReactNode }) => (
+  <Typography sx={{ m: '.9rem 0 1rem', maxWidth: '60ch', overflowWrap: 'anywhere' }}>{children}</Typography>
+);
+const Go = ({ to, children, first = false }: { to: string; children: string; first?: boolean }) => (
+  <Box sx={{ mt: first ? '1.1rem' : '.6rem' }}>
+    <Button variant="outlined" component={RouterLink} to={to}>
+      {children}
+    </Button>
+  </Box>
+);
+
+type SystemProps = { map: CodeMap; systemId: string };
+
+export function SystemInspector({ map, systemId }: SystemProps) {
+  const repositoryId = map.repository.id;
+  const system = map.systems.find(({ id }) => id === systemId);
+  if (!system) return null;
+  const inside = (id: string) => map.components.filter((component) => component.systemId === id);
+  const mine = inside(systemId);
+  const { uses, usedBy } = linksOf(systemLinks(map), systemId);
+  const target = (id: string): Target => ({
+    key: id,
+    name: map.systems.find((other) => other.id === id)?.name ?? '',
+    to: paths.map(repositoryId, { level: 'systems', component: inside(id)[0]?.id }),
+  });
+  return (
+    <>
+      <Heading
+        name={system.name}
+        detail={`${count(mine.length, 'component')}, ${number(mine.reduce((sum, { lines }) => sum + lines, 0))} lines`}
+      />
+      <Text>{system.explanation}</Text>
+      <Connections legend uses={uses.map(target)} usedBy={usedBy.map(target)} />
+      <Go first to={paths.map(repositoryId, { level: 'components', component: mine[0]?.id })}>
+        Show components
+      </Go>
+    </>
+  );
+}
+
+type Props = { map: CodeMap; component: Component; level: 'components' | 'files'; fileId: string | null };
+
+export function ComponentInspector({ map, component, level, fileId }: Props) {
+  const repositoryId = map.repository.id;
+  const {
+    data: detail,
+    error,
+    reload,
+  } = useApi<ComponentDetail>(apiPath(repositoryId, `/components/${encodeURIComponent(component.id)}`));
+  const readMore = <Go to={paths.component(repositoryId, component.id)}>Read more</Go>;
+  const waiting = error ? (
+    <>
+      <Problem>{error}</Problem>
+      <Button onClick={reload}>Try again</Button>
+    </>
+  ) : (
+    <Text>Loading…</Text>
+  );
+
+  if (level === 'files') {
+    const listed = map.files.find(({ id }) => id === fileId);
+    if (!listed) return <Heading name={component.name} detail="This component has no files." />;
+    const file = detail?.files.find(({ id }) => id === fileId);
+    return (
+      <>
+        <Heading
+          code
+          name={fileName(listed.path)}
+          detail={file?.snippet ? `${listed.path}:${file.snippet.startLine}` : listed.path}
+        />
+        {detail ? <Text>{file?.explanation || 'This file has no explanation of its own.'}</Text> : waiting}
+        <Fact label="Part of">
+          <Link
+            component={RouterLink}
+            to={paths.map(repositoryId, { level: 'components', component: component.id })}
+          >
+            {component.name}
+          </Link>
+        </Fact>
+        {readMore}
+        {file?.snippet && <Code snippet={file.snippet} sx={{ mt: '1.3rem' }} />}
+      </>
+    );
+  }
+
+  const main = detail?.files[0];
+  const { uses, usedBy } = linksOf(map.links, component.id);
+  const target = (id: string): Target => ({
+    key: id,
+    name: map.components.find((other) => other.id === id)?.name ?? '',
+    to: paths.map(repositoryId, { level: 'components', component: id }),
+  });
+  return (
+    <>
+      <Heading
+        name={component.name}
+        {...(main
+          ? { code: true, detail: main.snippet ? `${main.path}:${main.snippet.startLine}` : main.path }
+          : { detail: `${number(component.lines)} lines` })}
+      />
+      {detail ? <Text>{paragraphs(detail.explanation.text)[0] ?? 'Not explained yet.'}</Text> : waiting}
+      <Connections legend uses={uses.map(target)} usedBy={usedBy.map(target)} />
+      {detail && detail.outside.length > 0 && <Fact label="Outside">{detail.outside.join(', ')}</Fact>}
+      <Go first to={paths.map(repositoryId, { level: 'files', component: component.id })}>
+        Show files
+      </Go>
+      {readMore}
+      {main?.snippet && <Code snippet={main.snippet} sx={{ mt: '1.3rem' }} />}
+    </>
+  );
+}

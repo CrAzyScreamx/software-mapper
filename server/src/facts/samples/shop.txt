@@ -1,0 +1,270 @@
+=== package.json
+{ "name": "shop", "private": true, "workspaces": ["apps/*", "packages/*"] }
+=== packages/billing/package.json
+{ "name": "@shop/billing", "main": "./dist/index.js", "exports": { ".": "./dist/index.js", "./tax": "./dist/tax.js" } }
+=== packages/billing/src/index.ts
+export { createInvoice, InvoiceNumber } from './invoice.js';
+export * from './tax.js';
+=== packages/billing/src/invoice.ts
+import { addTax } from './tax.js';
+
+/** Hands out invoice numbers without gaps, as the law asks. */
+export class InvoiceNumber {
+  private last = 0;
+  next(): string {
+    this.last += 1;
+    return `INV-${this.last}`;
+  }
+}
+
+export function createInvoice(order: { id: string; total: number }, country: string) {
+  const amount = addTax(order.total, country);
+  return { orderId: order.id, amount, dueInDays: 30 };
+}
+=== packages/billing/src/tax.ts
+const RATES: Record<string, number> = { NL: 0.21, DE: 0.19, US: 0 };
+
+/** Adds VAT for the customer's country. */
+export function addTax(net: number, country: string): number {
+  return net * (1 + (RATES[country] ?? 0));
+}
+=== apps/api/package.json
+{ "name": "@shop/api", "dependencies": { "express": "5", "pg": "8" } }
+=== apps/api/tsconfig.json
+{
+  // Shared with the editor
+  "extends": "./tsconfig.paths.json",
+  "compilerOptions": { "strict": true, },
+}
+=== apps/api/tsconfig.paths.json
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } } }
+=== apps/api/src/server.ts
+import express from 'express';
+import { readFileSync } from 'node:fs';
+import { orderRoutes } from '@/routes/orders';
+import { loginRoutes } from '@/routes/login';
+import { requireSession } from '@/auth/session';
+import { limitRequests } from '@/middleware/rate-limit';
+
+const app = express();
+app.use(limitRequests(100));
+app.use('/login', loginRoutes());
+app.use('/orders', requireSession, orderRoutes());
+app.listen(3000);
+console.log(readFileSync('banner.txt', 'utf8'));
+=== apps/api/src/routes/orders.ts
+import { Router } from 'express';
+import { createInvoice } from '@shop/billing';
+import { OrderStore } from '@/db/orders';
+import * as mailer from '@/email/mailer';
+
+export function orderRoutes() {
+  const router = Router();
+  const store = new OrderStore();
+  router.post('/', async (request, response) => {
+    const order = await store.insert(request.body);
+    const invoice = createInvoice(order, request.body.country);
+    await mailer.sendReceipt(request.body.email, invoice);
+    response.json(order);
+  });
+  router.delete('/:id', async (request, response) => {
+    await store.cancel(request.params.id);
+    response.status(204).end();
+  });
+  return router;
+}
+=== apps/api/src/routes/login.ts
+import { Router } from 'express';
+import { checkPassword } from '../auth/password';
+import { startSession } from '../auth/session';
+import { findUser } from '../db/users';
+
+export function loginRoutes() {
+  const router = Router();
+  router.post('/', async (request, response) => {
+    const user = await findUser(request.body.email);
+    if (!user || !checkPassword(request.body.password, user.passwordHash)) {
+      response.status(401).json({ error: 'Wrong email or password' });
+      return;
+    }
+    response.cookie('sid', startSession(user.id)).end();
+  });
+  return router;
+}
+=== apps/api/src/auth/password.ts
+import { scryptSync, timingSafeEqual, randomBytes } from 'node:crypto';
+
+/** Hashes with scrypt and a fresh salt. */
+export function hashPassword(plain: string): string {
+  const salt = randomBytes(16).toString('hex');
+  return `${salt}:${scryptSync(plain, salt, 64).toString('hex')}`;
+}
+
+export function checkPassword(plain: string, stored: string): boolean {
+  const [salt = '', hash = ''] = stored.split(':');
+  return timingSafeEqual(scryptSync(plain, salt, 64), Buffer.from(hash, 'hex'));
+}
+=== apps/api/src/auth/session.ts
+import { randomUUID } from 'node:crypto';
+
+const sessions = new Map<string, { userId: string; expires: number }>();
+
+/** Signs a user in for two weeks. */
+export function startSession(userId: string): string {
+  const id = randomUUID();
+  sessions.set(id, { userId, expires: Date.now() + 14 * 86_400_000 });
+  return id;
+}
+
+/** Middleware that turns away visitors who are not signed in. */
+export function requireSession(request, response, next) {
+  const session = sessions.get(request.cookies.sid);
+  if (!session || session.expires < Date.now()) return response.status(401).end();
+  request.userId = session.userId;
+  next();
+}
+=== apps/api/src/middleware/rate-limit.ts
+const hits = new Map<string, number[]>();
+
+/** Blocks an address that sends too many requests in one minute. */
+export const limitRequests = (perMinute: number) => (request, response, next) => {
+  const recent = (hits.get(request.ip) ?? []).filter((time) => time > Date.now() - 60_000);
+  if (recent.length >= perMinute) return response.status(429).end();
+  hits.set(request.ip, [...recent, Date.now()]);
+  next();
+};
+=== apps/api/src/db/client.ts
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export async function query(text: string, values: unknown[] = []) {
+  const result = await pool.query(text, values);
+  return result.rows;
+}
+
+/** Runs several statements together; all of them succeed or none do. */
+export async function transaction(work: (run: typeof query) => Promise<void>) {
+  await query('begin');
+  try {
+    await work(query);
+    await query('commit');
+  } catch (error) {
+    await query('rollback');
+    throw error;
+  }
+}
+=== apps/api/src/db/orders.ts
+import { query, transaction } from './client';
+
+export class OrderStore {
+  async insert(order: { items: { sku: string; amount: number }[]; total: number }) {
+    const [row] = await query('insert into orders (total) values ($1) returning *', [order.total]);
+    return row;
+  }
+
+  /** Cancels an order and puts its items back in stock. */
+  async cancel(id: string) {
+    await transaction(async (run) => {
+      await run('update orders set cancelled = true where id = $1', [id]);
+      await run('update stock set amount = amount + 1 where order_id = $1', [id]);
+    });
+  }
+}
+=== apps/api/src/db/users.ts
+import { query } from './client';
+
+export async function findUser(email: string) {
+  const [user] = await query('select * from users where lower(email) = lower($1)', [email]);
+  return user;
+}
+=== apps/api/src/email/mailer.ts
+const ENDPOINT = 'https://api.postmarkapp.com/email';
+
+async function send(to: string, subject: string, body: string) {
+  await fetch(ENDPOINT, { method: 'POST', body: JSON.stringify({ to, subject, body }) });
+}
+
+/** Emails the customer a receipt for a paid order. */
+export async function sendReceipt(to: string, invoice: { amount: number }) {
+  await send(to, 'Your receipt', `You paid ${invoice.amount}`);
+}
+=== apps/web/tsconfig.json
+{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }
+=== apps/web/tsconfig.app.json
+{ "compilerOptions": { "paths": { "~/*": ["./src/*"] } } }
+=== apps/web/src/App.tsx
+import { lazy } from 'react';
+import { CartPanel } from '~/cart/CartPanel';
+import { ThemeProvider } from '~/theme';
+
+const Checkout = lazy(() => import('./checkout/Checkout'));
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <CartPanel />
+      <Checkout />
+    </ThemeProvider>
+  );
+}
+=== apps/web/src/cart/CartPanel.tsx
+import { useCart } from './useCart';
+
+export function CartPanel() {
+  const { items, remove } = useCart();
+  return (
+    <ul>
+      {items.map((item) => (
+        <li key={item.sku} onClick={() => remove(item.sku)}>{item.name}</li>
+      ))}
+    </ul>
+  );
+}
+=== apps/web/src/cart/useCart.ts
+import { useEffect, useState } from 'react';
+
+/** Keeps the shopping basket in local storage, so it survives closing the tab. */
+export function useCart() {
+  const [items, setItems] = useState(() => JSON.parse(localStorage.getItem('cart') ?? '[]'));
+  useEffect(() => localStorage.setItem('cart', JSON.stringify(items)), [items]);
+  const remove = (sku: string) => setItems(items.filter((item) => item.sku !== sku));
+  return { items, remove, total: items.reduce((sum, item) => sum + item.price, 0) };
+}
+=== apps/web/src/checkout/Checkout.tsx
+import { addTax } from '@shop/billing/tax';
+import { useCart } from '../cart/useCart';
+import { placeOrder } from './api';
+
+export default function Checkout() {
+  const { items, total } = useCart();
+  return <button onClick={() => placeOrder(items)}>Pay {addTax(total, 'NL')}</button>;
+}
+=== apps/web/src/checkout/api.ts
+/** Sends the order, and tries again three times when the network fails. */
+export async function placeOrder(items: unknown[]) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await fetch('/orders', { method: 'POST', body: JSON.stringify({ items }) });
+    } catch {
+      await new Promise((done) => setTimeout(done, 2 ** attempt * 500));
+    }
+  }
+  throw new Error('The shop could not be reached');
+}
+=== apps/web/src/theme.tsx
+import { createContext, useState } from 'react';
+
+const ThemeContext = createContext('light');
+
+/** Switches between light and dark colors. */
+export function ThemeProvider({ children }) {
+  const [mode, setMode] = useState(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  return <ThemeContext.Provider value={mode}>{children}</ThemeContext.Provider>;
+}
+=== apps/web/dist/app.js
+import './not-on-the-map';
+=== apps/api/src/server.test.ts
+import { query } from './db/client';
+
+test('answers', () => query('select 1'));

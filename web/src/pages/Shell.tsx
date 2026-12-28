@@ -1,0 +1,42 @@
+import Box from '@mui/material/Box';
+import { useEffect, useRef } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
+import type { Repository } from 'shared/api';
+import { LoadFailed, Loading } from '../components/PageState.tsx';
+import { Sidebar } from '../components/Sidebar.tsx';
+import { useApi } from '../hooks/useApi.ts';
+import type { ShellContext } from '../hooks/useShell.ts';
+
+const nextRead = (repositories: Repository[]) =>
+  repositories.some(({ status }) => status === 'building') ? 5_000 : 60_000;
+
+export function Shell() {
+  const { data: repositories, error, reload } = useApi<Repository[]>('/repositories', nextRead);
+  const { pathname } = useLocation();
+  const main = useRef<HTMLElement>(null);
+  const shownPath = useRef(pathname);
+  useEffect(() => {
+    // Keyboard and screen reader users continue from the new page, not from the link they left.
+    if (shownPath.current !== pathname) main.current?.focus();
+    shownPath.current = pathname;
+  }, [pathname]);
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: '15rem minmax(0, 1fr)', minHeight: '100vh' }}>
+      <Sidebar repositories={repositories ?? []} />
+      <Box
+        component="main"
+        ref={main}
+        tabIndex={-1}
+        sx={{ minWidth: 0, '&:focus-visible': { outline: 'none' } }}
+      >
+        {repositories ? (
+          <Outlet context={{ repositories, reloadRepositories: reload } satisfies ShellContext} />
+        ) : error ? (
+          <LoadFailed title="Repositories didn’t load" error={error} onRetry={reload} />
+        ) : (
+          <Loading />
+        )}
+      </Box>
+    </Box>
+  );
+}

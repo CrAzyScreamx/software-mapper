@@ -1,0 +1,9 @@
+pnpm-lock.yaml
+design/
+proofs/
+docs/
+*.md
+server/drizzle/
+**/samples/
+**/dist/
+**/data/

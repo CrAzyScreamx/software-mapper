@@ -1,0 +1,40 @@
+import type { AgentCommand } from 'shared/api';
+import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { z } from 'zod';
+import { createAgentToken } from '../auth/agent-token.ts';
+import type { Db } from '../db/client.ts';
+import { env } from '../env.ts';
+import { validate } from '../validate.ts';
+import { deleteMap, estimate, readAvailable, readRepositories, startMap } from './service.ts';
+
+const githubId = z.coerce.number().int().positive();
+const id = validate('param', z.object({ id: z.uuid() }));
+
+export const repositoryRoutes = (db: Db) =>
+  new Hono()
+    .get('/', async (c) => c.json(await readRepositories(db)))
+    .get('/available', async (c) => c.json(await readAvailable(db)))
+    .get('/available/:githubId/estimate', validate('param', z.object({ githubId })), async (c) =>
+      c.json(await estimate(db, c.req.valid('param').githubId)),
+    )
+    .post(
+      '/',
+      validate(
+        'json',
+        z.object({ githubId: z.number().int().positive(), limit: z.number().positive().max(100_000) }),
+      ),
+      async (c) => c.json(await startMap(db, c.req.valid('json')), 201),
+    )
+    .delete('/:id', id, async (c) => {
+      await deleteMap(db, c.req.valid('param').id);
+      return c.body(null, 204);
+    })
+    .post('/:id/token', id, async (c) => {
+      const created = await createAgentToken(db, c.req.valid('param').id);
+      if (created === undefined) throw new HTTPException(404, { message: 'This repository has no map.' });
+      const answer: AgentCommand = {
+        command: `claude mcp add --transport http software-mapper ${env.PUBLIC_URL}/mcp/${created.slug} --header "Authorization: Bearer ${created.token}"`,
+      };
+      return c.json(answer);
+    });

@@ -1,0 +1,221 @@
+=== pyproject.toml
+[project]
+name = "booking"
+dependencies = ["fastapi", "stripe", "redis", "httpx"]
+=== src/booking/__init__.py
+"""Hotel rooms, bookings and payments."""
+=== src/booking/main.py
+from fastapi import Depends, FastAPI
+
+from booking.core.config import get_settings
+from booking.guests import routes as guest_routes
+from booking.rooms.service import RoomService, book_room
+from .payments import refund_booking
+
+app = FastAPI()
+app.include_router(guest_routes.router)
+
+
+@app.post("/bookings")
+def create_booking(room_id: int, nights: int, settings=Depends(get_settings)):
+    return book_room(room_id, nights)
+
+
+@app.delete("/bookings/{booking_id}")
+def cancel_booking(booking_id: int):
+    return refund_booking(booking_id)
+
+
+@app.get("/rooms")
+def list_rooms(service: RoomService):
+    return service.free_rooms()
+=== src/booking/core/__init__.py
+=== src/booking/core/config.py
+import os
+from functools import lru_cache
+
+
+class Settings:
+    """Everything that differs between test and live."""
+
+    def __init__(self):
+        self.database_url = os.environ["DATABASE_URL"]
+        self.currency = os.getenv("CURRENCY", "EUR")
+
+
+@lru_cache
+def get_settings():
+    return Settings()
+=== src/booking/core/cache.py
+import json
+
+import redis
+
+client = redis.Redis()
+
+
+def remember(key, seconds, produce):
+    """Returns the stored value, or makes it and keeps it for some seconds."""
+    stored = client.get(key)
+    if stored:
+        return json.loads(stored)
+    value = produce()
+    client.setex(key, seconds, json.dumps(value))
+    return value
+
+
+def forget(key):
+    client.delete(key)
+=== src/booking/core/database.py
+import sqlite3
+from contextlib import contextmanager
+
+from .config import get_settings
+
+
+@contextmanager
+def connection():
+    """Opens the database and always closes it, also after an error."""
+    link = sqlite3.connect(get_settings().database_url)
+    try:
+        yield link
+        link.commit()
+    finally:
+        link.close()
+=== src/booking/rooms/__init__.py
+=== src/booking/rooms/models.py
+from dataclasses import dataclass
+
+
+@dataclass
+class Room:
+    id: int
+    beds: int
+    price: float
+
+    def price_for(self, nights):
+        """Seven nights or more are ten percent cheaper."""
+        total = self.price * nights
+        return total * 0.9 if nights >= 7 else total
+=== src/booking/rooms/service.py
+from booking.core import cache
+from booking.core.database import connection
+from booking.payments.charges import charge_card
+from booking.rooms.availability import is_free
+from booking.rooms.models import Room
+from ..notify.sms import send_text
+
+
+class RoomService:
+    def free_rooms(self):
+        """The list of rooms, kept for a minute because everyone asks for it."""
+        return cache.remember("rooms", 60, self._load)
+
+    def _load(self):
+        with connection() as db:
+            return db.execute("select * from rooms").fetchall()
+
+
+def book_room(room_id, nights):
+    if not is_free(room_id, nights):
+        raise ValueError("This room is taken")
+    room = Room(room_id, 2, 80.0)
+    payment = charge_card(room.price_for(nights))
+    cache.forget("rooms")
+    send_text(payment.phone, "Your room is booked")
+    return payment
+=== src/booking/rooms/availability.py
+from datetime import date, timedelta
+
+from ..core.database import connection
+
+
+def is_free(room_id, nights, start=None):
+    """Checks that no other booking overlaps these dates."""
+    start = start or date.today()
+    end = start + timedelta(days=nights)
+    with connection() as db:
+        query = "select 1 from bookings where room_id = ? and starts < ? and ends > ?"
+        return db.execute(query, (room_id, end, start)).fetchone() is None
+=== src/booking/payments/__init__.py
+from .refunds import refund_booking
+=== src/booking/payments/charges.py
+import stripe
+
+from booking.core.config import get_settings
+
+
+def charge_card(amount):
+    """Takes the money. The same booking is never charged twice."""
+    settings = get_settings()
+    return stripe.PaymentIntent.create(
+        amount=round(amount * 100), currency=settings.currency, idempotency_key=str(amount)
+    )
+=== src/booking/payments/refunds.py
+import stripe
+
+from booking.core.database import connection
+from booking.notify.sms import send_text
+
+
+def refund_booking(booking_id):
+    """Gives back everything up to a day before arrival, and half after that."""
+    with connection() as db:
+        payment, phone, late = db.execute("select payment, phone, late from bookings where id = ?", (booking_id,)).fetchone()
+    share = 50 if late else 100
+    stripe.Refund.create(payment_intent=payment, metadata={"percent": share})
+    send_text(phone, f"You get back {share} percent")
+=== src/booking/notify/__init__.py
+=== src/booking/notify/sms.py
+import httpx
+
+GATEWAY = "https://api.twilio.com/2010-04-01/Messages.json"
+
+
+def send_text(phone, message):
+    """Sends a text message to a guest's phone."""
+    httpx.post(GATEWAY, data={"To": phone, "Body": message[:160]})
+=== src/booking/guests/__init__.py
+=== src/booking/guests/routes.py
+from fastapi import APIRouter, UploadFile
+
+from booking.guests.passport import read_passport
+
+router = APIRouter(prefix="/guests")
+
+
+@router.post("/passport")
+def upload_passport(photo: UploadFile):
+    return read_passport(photo.file.read())
+=== src/booking/guests/passport.py
+import re
+
+import pytesseract
+
+
+def read_passport(image):
+    """Reads the name and number from a photo of a passport."""
+    text = pytesseract.image_to_string(image)
+    match = re.search(r"P<([A-Z]{3})([A-Z<]+)", text)
+    if not match:
+        raise ValueError("No passport found in the photo")
+    return {"country": match[1], "name": match[2].replace("<", " ").strip()}
+=== scripts/import_rooms.py
+import csv
+import sys
+
+from booking.core.database import connection
+from helpers import clean_price
+
+
+def import_rooms(path):
+    """Loads rooms from a spreadsheet the hotel exported."""
+    with open(path) as file, connection() as db:
+        for row in csv.DictReader(file):
+            db.execute("insert into rooms values (?, ?)", (row["beds"], clean_price(row["price"])))
+
+
+import_rooms(sys.argv[1])
+=== scripts/helpers.py
+def clean_price(text):
+    return float(text.replace("€", "").replace(",", "."))

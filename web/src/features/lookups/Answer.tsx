@@ -1,0 +1,111 @@
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Typography from '@mui/material/Typography';
+import { Link } from 'react-router-dom';
+import type { CodeMap, Lookup } from 'shared/api';
+import { Code } from '../../components/Code.tsx';
+import { Connections } from '../../components/Connections.tsx';
+import { paragraphs } from '../../lib/format.ts';
+import { color } from '../../lib/palette.ts';
+import { paths } from '../../lib/paths.ts';
+import { mono } from '../../theme.ts';
+import { sure } from '../../lib/sure.ts';
+
+type Props = { repositoryId: string; lookup: Lookup; map: CodeMap | undefined };
+
+export function Answer({ repositoryId, lookup, map }: Props) {
+  const { question, answer, closest } = lookup;
+  const open = (id: string, name: string) => (
+    <Button
+      variant="outlined"
+      component={Link}
+      to={paths.component(repositoryId, id)}
+      sx={{ minWidth: 0, flex: '0 1 auto' }}
+    >
+      Open {name}
+    </Button>
+  );
+  // An answer holds names only. A name shared by two components can't be linked.
+  const target = (name: string, i: number) => {
+    const found = map?.components.filter((component) => component.name === name) ?? [];
+    return {
+      key: `${i}${name}`,
+      name,
+      to: found.length === 1 ? paths.component(repositoryId, sure(found[0]).id) : undefined,
+    };
+  };
+  return (
+    <Box component="section" aria-label="Answer" sx={{ overflow: 'auto', p: '1.6rem 2rem 2rem' }}>
+      <Box sx={{ maxWidth: '50rem' }}>
+        <Typography
+          component="h2"
+          sx={{ mb: '1em', fontSize: '1.45rem', fontWeight: 650, lineHeight: 1.3, overflowWrap: 'anywhere' }}
+        >
+          {question}
+        </Typography>
+        {!answer && (
+          <>
+            <Typography sx={{ mb: '1.2rem', maxWidth: '58ch' }}>
+              Nothing in the map matched, and the agent was told so.
+              {closest &&
+                ` The closest component is ${closest.name}. If it should cover this, add it to the explanation.`}
+            </Typography>
+            {closest && open(closest.componentId, closest.name)}
+          </>
+        )}
+        {answer && (
+          <>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: '1rem', mb: '1.2rem' }}>
+              <Box component="span" sx={{ color: color.light, whiteSpace: 'nowrap' }}>
+                What the agent got
+              </Box>
+              <Box component="span" sx={{ ml: 'auto', display: 'flex', gap: '.6rem', minWidth: 0 }}>
+                {open(answer.componentId, answer.name)}
+                <Button
+                  variant="outlined"
+                  component={Link}
+                  to={paths.map(repositoryId, { level: 'components', component: answer.componentId })}
+                >
+                  Show on map
+                </Button>
+              </Box>
+            </Box>
+            <Box sx={{ pt: '1.2rem', borderTop: `1px solid ${color.rule}` }}>
+              {paragraphs(answer.explanation).map((paragraph, i) => (
+                <Typography
+                  key={`${i}${paragraph}`}
+                  sx={{
+                    mb: '1rem',
+                    fontSize: '1.1rem',
+                    lineHeight: 1.6,
+                    maxWidth: '62ch',
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {paragraph}
+                </Typography>
+              ))}
+              <Connections legend uses={answer.uses.map(target)} usedBy={answer.usedBy.map(target)} />
+              {answer.snippets.map((snippet) => (
+                <Box key={`${snippet.fileId}:${snippet.startLine}`}>
+                  <Box
+                    sx={{
+                      mt: '1.5rem',
+                      color: color.light,
+                      fontFamily: mono,
+                      fontSize: '.93rem',
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
+                    {snippet.path}:{snippet.startLine}
+                  </Box>
+                  <Code snippet={snippet} sx={{ mt: '.6rem' }} />
+                </Box>
+              ))}
+            </Box>
+          </>
+        )}
+      </Box>
+    </Box>
+  );
+}

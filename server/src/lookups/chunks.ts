@@ -1,0 +1,49 @@
+type Range = { name: string; startLine: number; endLine: number };
+export type Piece = { startLine: number; endLine: number; names: string; text: string };
+
+const MOST_LINES = 60;
+const FEW_LINES = 12;
+
+/** `getUserName` and `user_name` as words, so a question in plain English finds them. */
+export function words(name: string): string {
+  return name
+    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** Cuts a file at its functions and classes. Together the pieces hold every line once. */
+export function cutFile(path: string, content: string, symbols: Range[]): Piece[] {
+  const lines = content.replace(/\n$/, '').split('\n');
+  const starts = [...new Set([1, ...symbols.map((symbol) => symbol.startLine)])]
+    .filter((line) => line <= lines.length)
+    .sort((a, b) => a - b);
+  const pieces: { start: number; end: number }[] = [];
+  starts.forEach((start, i) => {
+    const end = (starts[i + 1] ?? lines.length + 1) - 1;
+    const last = pieces.at(-1);
+    // Small neighbors stay together: a two-line function says little by itself.
+    if (
+      last &&
+      end - last.start < MOST_LINES / 2 &&
+      (last.end - last.start < FEW_LINES || end - start < FEW_LINES)
+    )
+      last.end = end;
+    else
+      for (let from = start; from <= end; from += MOST_LINES)
+        pieces.push({ start: from, end: Math.min(end, from + MOST_LINES - 1) });
+  });
+  return pieces.flatMap(({ start, end }) => {
+    const text = lines.slice(start - 1, end).join('\n');
+    if (!text.trim()) return [];
+    const inside = symbols
+      .filter((symbol) => symbol.startLine <= end && symbol.endLine >= start)
+      .map((symbol) => symbol.name);
+    const names = [path, ...inside];
+    return [
+      { startLine: start, endLine: end, names: `${names.join(' ')} ${names.map(words).join(' ')}`, text },
+    ];
+  });
+}

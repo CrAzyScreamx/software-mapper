@@ -2,6 +2,11 @@
   "name": "shared",
   "private": true,
   "type": "module",
-  "exports": { "./api": "./src/api.ts" },
-  "scripts": { "typecheck": "tsc --noEmit", "test": "node -e \"\"" }
+  "exports": {
+    "./api": "./src/api.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node -e \"\""
+  }
 }

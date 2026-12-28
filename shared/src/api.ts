@@ -3,9 +3,22 @@
 export type Session = { state: 'setup' | 'signedOut' } | { state: 'signedIn'; login: string };
 
 export type RepositoryStatus = 'ready' | 'building' | 'stale' | 'stopped' | 'failed';
-export type Repository = { id: string; name: string; status: RepositoryStatus; mappedAt: string | null; error: string | null };
+export type Repository = {
+  id: string;
+  name: string;
+  status: RepositoryStatus;
+  mappedAt: string | null;
+  error: string | null;
+  hasAgentToken: boolean;
+};
 export type AvailableRepository = { githubId: number; name: string; lines: number; cost: number };
-export type Estimate = { githubId: number; name: string; lines: number; cost: number; folders: { path: string; lines: number }[] };
+export type Estimate = {
+  githubId: number;
+  name: string;
+  lines: number;
+  cost: number;
+  folders: { path: string; lines: number }[];
+};
 export type StartBuild = { githubId: number; limit: number };
 
 export type ComponentState = 'done' | 'explaining' | 'waiting';
@@ -14,7 +27,13 @@ export type Component = { id: string; systemId: string; name: string; lines: num
 /** `from` uses `to`. `weight` is how many places in the code do so. */
 export type Link = { from: string; to: string; weight: number };
 export type SourceFile = { id: string; componentId: string; path: string; lines: number };
-export type CodeMap = { repository: Repository; systems: System[]; components: Component[]; links: Link[]; files: SourceFile[] };
+export type CodeMap = {
+  repository: Repository;
+  systems: System[];
+  components: Component[];
+  links: Link[];
+  files: SourceFile[];
+};
 
 export type BuildState = 'reading' | 'grouping' | 'explaining' | 'stopped' | 'limit' | 'failed' | 'done';
 export type Build = {
@@ -30,7 +49,13 @@ export type Build = {
 };
 
 export type Snippet = { fileId: string; path: string; startLine: number; code: string };
-export type FileDetail = { id: string; path: string; lines: number; explanation: string; snippet: Snippet | null };
+export type FileDetail = {
+  id: string;
+  path: string;
+  lines: number;
+  explanation: string;
+  snippet: Snippet | null;
+};
 export type Explanation = {
   text: string;
   writtenBy: 'claude' | 'owner';
@@ -55,7 +80,14 @@ export type Lookup = {
   question: string;
   askedAt: string;
   /** Null when nothing matched. */
-  answer: { componentId: string; name: string; explanation: string; uses: string[]; usedBy: string[]; snippets: Snippet[] } | null;
+  answer: {
+    componentId: string;
+    name: string;
+    explanation: string;
+    uses: string[];
+    usedBy: string[];
+    snippets: Snippet[];
+  } | null;
   /** Set when nothing matched. */
   closest: { componentId: string; name: string } | null;
 };
@@ -69,3 +101,6 @@ export type Settings = {
 export type AgentCommand = { command: string };
 
 export type ApiError = { error: string };
+
+/** The form the browser posts to GitHub to create the app. */
+export type SetupForm = { postUrl: string; manifest: string; state: string };

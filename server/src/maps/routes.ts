@@ -1,0 +1,56 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { Db } from '../db/client.ts';
+import { continueBuild, stopBuild } from '../jobs/queue.ts';
+import { indexComponent } from '../lookups/index.ts';
+import { validate } from '../validate.ts';
+import { keepOwnText, readBuild, readCodeMap, readComponent, saveOwnText, useClaudeText } from './view.ts';
+
+const one = validate('param', z.object({ id: z.uuid() }));
+const component = validate('param', z.object({ id: z.uuid(), componentId: z.uuid() }));
+const ownText = validate(
+  'json',
+  z.object({ text: z.string().trim().min(1, 'Write an explanation.').max(10_000) }),
+);
+
+/** Search follows an edit. If that fails the edit is still saved, and the next build repairs the search. */
+async function reindex(db: Db, componentId: string): Promise<void> {
+  await indexComponent(db, componentId).catch((error: unknown) => {
+    console.error('An edited explanation could not be indexed:', error);
+  });
+}
+
+export const mapRoutes = (db: Db) =>
+  new Hono()
+    .get('/:id/build', one, async (c) => c.json(await readBuild(db, c.req.valid('param').id)))
+    .post('/:id/build/stop', one, async (c) => {
+      const { id } = c.req.valid('param');
+      await stopBuild(db, id);
+      return c.json(await readBuild(db, id));
+    })
+    .post('/:id/build/continue', one, async (c) => {
+      const { id } = c.req.valid('param');
+      await continueBuild(db, id);
+      return c.json(await readBuild(db, id));
+    })
+    .get('/:id/map', one, async (c) => c.json(await readCodeMap(db, c.req.valid('param').id)))
+    .get('/:id/components/:componentId', component, async (c) => {
+      const { id, componentId } = c.req.valid('param');
+      return c.json(await readComponent(db, id, componentId));
+    })
+    .put('/:id/components/:componentId/explanation', component, ownText, async (c) => {
+      const { id, componentId } = c.req.valid('param');
+      const saved = await saveOwnText(db, id, componentId, c.req.valid('json').text);
+      await reindex(db, componentId);
+      return c.json(saved);
+    })
+    .post('/:id/components/:componentId/explanation/keep', component, async (c) => {
+      const { id, componentId } = c.req.valid('param');
+      return c.json(await keepOwnText(db, id, componentId));
+    })
+    .post('/:id/components/:componentId/explanation/use-claude', component, async (c) => {
+      const { id, componentId } = c.req.valid('param');
+      const saved = await useClaudeText(db, id, componentId);
+      await reindex(db, componentId);
+      return c.json(saved);
+    });

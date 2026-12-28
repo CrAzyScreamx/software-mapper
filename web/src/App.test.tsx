@@ -1,0 +1,222 @@
+import { ThemeProvider } from '@mui/material/styles';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { App } from './App.tsx';
+import { createFakeApi, type Scenario } from './fake/api.ts';
+import { routes } from './routes.tsx';
+import { theme } from './theme.ts';
+import { sure } from './lib/sure.ts';
+
+const calls = vi.fn<(call: string) => void>();
+
+function serve(scenario: Scenario) {
+  const answer = createFakeApi(scenario);
+  vi.stubGlobal('fetch', (address: string, init: { method?: string; body?: string } = {}) => {
+    const method = init.method ?? 'GET';
+    if (method !== 'GET') calls(`${method} ${address} ${init.body ?? ''}`.trim());
+    const { status, body } = answer(
+      method,
+      address,
+      init.body ? (JSON.parse(init.body) as Record<string, unknown>) : {},
+    );
+    return Promise.resolve(new Response(body === undefined ? null : JSON.stringify(body), { status }));
+  });
+}
+
+function open(path: string, scenario: Scenario = 'normal') {
+  serve(scenario);
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  render(
+    <ThemeProvider theme={theme}>
+      <RouterProvider router={router} />
+    </ThemeProvider>,
+  );
+  return router;
+}
+
+const click = async (role: string, name: string | RegExp) =>
+  fireEvent.click(await screen.findByRole(role, { name }));
+const type = (label: string, value: string) =>
+  fireEvent.input(screen.getByLabelText(label), { target: { value } });
+
+beforeEach(() => calls.mockClear());
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+});
+
+test('first-time setup checks the code, then posts the manifest to GitHub', async () => {
+  serve('setup');
+  render(<App />);
+  await click('button', 'Continue');
+  await screen.findByText('Enter the code first.');
+  type('Setup code', 'wrong');
+  await click('button', 'Continue');
+  await screen.findByText('That code is wrong. Copy it again from the server log.');
+  type('Setup code', 'example-code');
+  await click('button', 'Continue');
+  const form = sure((await screen.findByRole('button', { name: 'Create on GitHub' })).closest('form'));
+  expect(form.method).toBe('post');
+  expect(form.action).toBe('https://github.com/settings/apps/new?state=example');
+  expect([...new FormData(form)]).toEqual([['manifest', '{"name":"Software Mapper"}']]);
+});
+
+test('sign-in shows a failure from GitHub’s side as plain text', async () => {
+  window.history.replaceState(
+    null,
+    '',
+    `/?error=${encodeURIComponent('<b>Only the owner</b> can sign in.')}`,
+  );
+  serve('signedOut');
+  render(<App />);
+  expect((await screen.findByRole('link', { name: 'Continue with GitHub' })).getAttribute('href')).toBe(
+    '/api/auth/login',
+  );
+  screen.getByText('<b>Only the owner</b> can sign in.');
+});
+
+test('the map selects a component, opens only its files and answers a question', async () => {
+  const router = open('/repositories/market?component=cart');
+  const panel = await screen.findByRole('complementary', { name: 'Selected part' });
+  await within(panel).findByText('web/src/cart/store.ts:32');
+  await click('button', /^Sessions/);
+  await within(panel).findByText('api/sessions/refresh.py:41');
+  await click('button', 'Files');
+  const files = await screen.findByRole('group', { name: 'Files of Sessions' });
+  expect(
+    within(files)
+      .getAllByRole('button')
+      .map((button) => button.textContent),
+  ).toEqual([
+    'CartStorefront',
+    'OrdersAPI',
+    'CheckoutStorefront',
+    'refresh.py380 lines',
+    'login.py640 lines',
+    'models.py400 lines',
+    'DatabaseShared data',
+  ]);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'refund a card' } });
+  await waitFor(() => {
+    expect(router.state.location.search).toContain('component=payments');
+  });
+  expect(router.state.location.search).toContain(encodeURIComponent('payments/refund.py'));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'something else entirely' } });
+  await screen.findByText('No component matches that yet.');
+});
+
+test('repository text is never read as HTML', async () => {
+  open('/repositories/pricing/components/views');
+  await screen.findByText(/<img src=x onerror=/);
+  expect(document.querySelector('main img, main script')).toBeNull();
+});
+
+test('an edit is saved, guards against leaving, and can be given back to Claude', async () => {
+  const router = open('/repositories/market/components/payments');
+  await click('button', 'Edit');
+  type('Explanation', '  ');
+  await click('button', 'Save');
+  await screen.findByText('Write an explanation, or cancel.');
+  type('Explanation', 'My text.');
+  await click('link', 'Settings');
+  await screen.findByRole('alertdialog');
+  await click('button', 'Keep editing');
+  expect(router.state.location.pathname).toBe('/repositories/market/components/payments');
+  await click('button', 'Save');
+  await screen.findByText('Edited by you');
+  expect(calls).toHaveBeenLastCalledWith(
+    'PUT /api/repositories/market/components/payments/explanation {"text":"My text."}',
+  );
+  await click('button', 'Use Claude’s text');
+  await screen.findByText('Written by Claude');
+});
+
+test('changed code offers both texts', async () => {
+  open('/repositories/market/components/payments', 'edited');
+  await screen.findByText('The code changed after your edit');
+  await click('button', 'Keep my text');
+  await waitFor(() => {
+    expect(screen.queryByText('The code changed after your edit')).toBeNull();
+  });
+  screen.getByText(/Finance checks these records/);
+});
+
+test('a build starts with the chosen limit, stops and continues', async () => {
+  const router = open('/new/1');
+  await screen.findByText('About $1.90');
+  type('Spending limit ($)', '0');
+  await screen.findByText('Enter an amount above 0.');
+  type('Spending limit ($)', '1');
+  await screen.findByText(/This is below the estimate/);
+  await click('button', 'Build map');
+  await waitFor(() => {
+    expect(router.state.location.pathname).toBe('/repositories/storefront/build');
+  });
+  expect(calls).toHaveBeenLastCalledWith('POST /api/repositories {"githubId":1,"limit":1}');
+  await click('button', 'Stop build');
+  await click('button', 'Continue build');
+  await screen.findByRole('button', { name: 'Stop build' });
+});
+
+test('building is blocked until Claude is connected', async () => {
+  open('/new/1', 'disconnected');
+  expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Build map' })).disabled).toBe(true);
+});
+
+test('lookups show the answer an agent got, and the questions without one', async () => {
+  open('/repositories/market/lookups');
+  await screen.findByText('api/payments/refund.py:14');
+  await click('button', 'No answer');
+  await screen.findByText(/The closest component is Sessions/);
+  expect(within(screen.getByRole('region', { name: 'Questions' })).getAllByRole('button')).toHaveLength(1);
+});
+
+test('the agent command appears only after a token is created', async () => {
+  open('/settings');
+  await screen.findByRole('heading', { name: 'Agents' });
+  expect(screen.queryByRole('region', { name: 'Command' })).toBeNull();
+  await click('button', 'Create command');
+  expect(calls).not.toHaveBeenCalled();
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Create command' }));
+  expect((await screen.findByRole('region', { name: 'Command' })).textContent).toContain('/mcp/market');
+  fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'pricing' } });
+  expect(screen.queryByRole('region', { name: 'Command' })).toBeNull();
+});
+
+test('a map is deleted only after a second click', async () => {
+  open('/settings');
+  await click('button', 'Delete map of pricing');
+  expect(document.activeElement?.textContent).toBe('Cancel');
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete map' }));
+  await screen.findByText('Deleted the map of pricing.');
+  expect(calls.mock.calls).toEqual([['DELETE /api/repositories/pricing']]);
+  await waitFor(() => {
+    expect(screen.queryByRole('link', { name: /pricing/ })).toBeNull();
+  });
+});
+
+test('a new key is checked before it is sent and never stays in the form', async () => {
+  open('/settings');
+  await screen.findByLabelText('New API key');
+  type('New API key', 'hello');
+  fireEvent.submit(screen.getByLabelText('New API key'));
+  await screen.findByText(/It should start with sk-ant-/);
+  type('New API key', 'sk-ant-example-0000');
+  fireEvent.submit(screen.getByLabelText('New API key'));
+  await screen.findByText('In use: API key ending in 0000');
+  expect(screen.getByLabelText<HTMLInputElement>('New API key').value).toBe('');
+});
+
+test('a server failure is explained and can be tried again', async () => {
+  open('/settings', 'broken');
+  await screen.findByText('The database can’t be reached.');
+  serve('normal');
+  await click('button', 'Try again');
+  await screen.findByRole('heading', { name: 'Spending' });
+});
+
+test('without repositories the first page offers to map one', async () => {
+  const router = open('/', 'empty');
+  await screen.findByText('No repositories to map');
+  expect(router.state.location.pathname).toBe('/new');
+});

@@ -42,9 +42,6 @@ export function AgentsSection({ repositories, onNote, onCreated }: Props) {
   const repository = repositories.find(({ id }) => id === picked) ?? repositories[0];
   const command = made.repositoryId === repository?.id ? made.command : '';
   const replaces = command !== '' || !!repository?.hasAgentToken;
-  const intro = (
-    <Note>An agent connects to one repository. Run this in the project where the agent works.</Note>
-  );
   if (!repository)
     return (
       <Section id="agents" title="Agents">
@@ -75,7 +72,7 @@ export function AgentsSection({ repositories, onNote, onCreated }: Props) {
   };
   return (
     <Section id="agents" title="Agents">
-      {intro}
+      <Note>An agent connects to one repository. Run this in the project where the agent works.</Note>
       <Box sx={{ mb: '1.2rem' }}>
         <Box
           component="label"

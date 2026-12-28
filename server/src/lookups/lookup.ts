@@ -3,7 +3,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { components, lookups } from '../db/schema.ts';
 import { hideSecrets } from '../facts/secrets.ts';
-import { readLinks } from '../maps/links.ts';
+import { readUses } from '../maps/links.ts';
 import { NO_CODE } from '../maps/store.ts';
 import { search } from './search.ts';
 import type { FoundChunk } from './search.ts';
@@ -61,12 +61,8 @@ export async function answerQuestion(db: Db, repositoryId: string, asked: string
   const { match, closest } = await search(db, repositoryId, question);
   let answer: Lookup['answer'] = null;
   if (match) {
-    const all = await db.select().from(components).where(eq(components.repositoryId, repositoryId));
-    const names = new Map(all.map((row) => [row.id, row.name]));
-    const links = await readLinks(db, repositoryId);
-    const named = (ids: string[]) =>
-      ids.slice(0, MOST_NAMES).map((id) => ({ id, name: names.get(id) ?? '' }));
-    const own = all.find((row) => row.id === match.componentId);
+    const [own] = await db.select().from(components).where(eq(components.id, match.componentId));
+    const { uses, usedBy } = await readUses(db, repositoryId, match.componentId);
     answer = {
       componentId: match.componentId,
       name: match.name,
@@ -74,8 +70,8 @@ export async function answerQuestion(db: Db, repositoryId: string, asked: string
       explanation: own
         ? warning(own) + (own.ownerText ?? own.explanation).slice(0, EXPLANATION_CHARACTERS).toWellFormed()
         : '',
-      uses: named(links.filter((link) => link.from === match.componentId).map((link) => link.to)),
-      usedBy: named(links.filter((link) => link.to === match.componentId).map((link) => link.from)),
+      uses: uses.slice(0, MOST_NAMES),
+      usedBy: usedBy.slice(0, MOST_NAMES),
       snippets: pickSnippets(match.chunks),
     };
   }

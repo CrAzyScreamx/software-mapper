@@ -15,7 +15,7 @@ import { explainAnswer, explainRequest, NO_EXPLANATION, pickFiles } from './expl
 import type { ExplainInput } from './explain.ts';
 import { checkGrouping, groupAnswer, groupRequest, makeUnits, shortPath } from './group.ts';
 import type { Grouping } from './group.ts';
-import { readLinks, readOutside } from './links.ts';
+import { readOutside, readUses } from './links.ts';
 import { LimitReached, settleLost } from './spend.ts';
 import { hasGrouping, refreshComponents, saveFacts, saveGrouping } from './store.ts';
 
@@ -322,20 +322,11 @@ async function readForExplaining(
     .where(and(inArray(connections.toFileId, ids), eq(connections.certainty, 'certain')))
     .groupBy(connections.toFileId);
   const usedBy = new Map(used.map((row) => [row.id, row.count]));
-  const names = new Map(
-    (
-      await db
-        .select({ id: components.id, name: components.name })
-        .from(components)
-        .where(eq(components.repositoryId, repositoryId))
-    ).map((row) => [row.id, row.name]),
-  );
-  const links = await readLinks(db, repositoryId);
-  const nameOf = (id: string): string[] => [names.get(id) ?? []].flat();
+  const { uses, usedBy: users } = await readUses(db, repositoryId, componentId);
   return {
     ...component,
-    uses: links.filter((link) => link.from === componentId).flatMap((link) => nameOf(link.to)),
-    usedBy: links.filter((link) => link.to === componentId).flatMap((link) => nameOf(link.from)),
+    uses: uses.map((one) => one.name),
+    usedBy: users.map((one) => one.name),
     outside: await readOutside(db, componentId),
     files: code.map((file) => ({
       ...file,

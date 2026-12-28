@@ -89,6 +89,20 @@ test('keeps the result for an hour, until there is new code', async () => {
   await isReady(SHOP);
 });
 
+test('a failure that nobody asked about in time does not greet the owner later', async () => {
+  await ask(SHOP);
+  await copying(1);
+  copies[0]?.end('', new Error('no luck'));
+  await vi.waitFor(() => {
+    expect(vi.mocked(copyRepository).mock.settledResults[0]?.type).toBe('rejected');
+  });
+  later(30);
+  expect(await ask(SHOP)).toEqual({ state: 'counting' });
+  await copying(2);
+  copies[1]?.end();
+  await isReady(SHOP);
+});
+
 test('tells a failure once, then counts again, and the next one in line still gets its turn', async () => {
   await ask(SHOP);
   await copying(1);

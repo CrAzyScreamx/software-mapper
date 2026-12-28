@@ -7,12 +7,14 @@ import { fakeClaude } from '../claude/fake.ts';
 import { builds, chunks, components, connections, files, spending, symbols } from '../db/schema.ts';
 import { writeFiles, writeSample } from '../facts/samples/write.ts';
 import { NoRetry } from '../jobs/queue.ts';
-import { embed } from '../lookups/embed.ts';
+import { embed, embedQuestion } from '../lookups/embed.ts';
+import { answerQuestion } from '../lookups/lookup.ts';
 import { explained, GOOD, good, mapTools } from './testing.ts';
 import { readBuild, readCodeMap, readComponent, useClaudeText } from './view.ts';
 
 vi.mock('../lookups/embed.ts', () => ({
   embed: vi.fn((texts: string[]) => Promise.resolve(texts.map(() => new Array<number>(384).fill(0.05)))),
+  embedQuestion: vi.fn(() => Promise.reject(new Error('The model is not there.'))),
 }));
 
 const { db, newRepository, run, buildOf } = await mapTools();
@@ -69,6 +71,11 @@ test('everything is explained and found by its words before the slow part of the
       pieces: await db.$count(chunks, eq(chunks.repositoryId, id)),
       minutesLeft: build?.minutesLeft,
     });
+    // The model may still be downloading, so a question must not wait for it.
+    if (seen.length === 1) {
+      expect((await answerQuestion(db, id, 'createInvoice')).answer?.name).toBe('packages billing');
+      expect(embedQuestion).not.toHaveBeenCalled();
+    }
     if (seen.length === 2) throw new Error('The model broke.');
     return texts.map(() => new Array<number>(384).fill(0.05));
   });
@@ -82,6 +89,10 @@ test('everything is explained and found by its words before the slow part of the
     { state: 'indexing', done: true, minutesLeft: 1 },
   ]);
   expect(seen[0]?.pieces).toBeGreaterThan(90);
+  // With a part of the search ready and a broken model, words still find the answer.
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+  const { answer } = await answerQuestion(db, id, 'Which countries have a VAT rate?');
+  expect(answer?.name).toBe('packages billing');
   // The next run pays nothing and reads only the rest.
   const again = await fakeClaude(good);
   await run(id, dir, again);

@@ -1,4 +1,4 @@
-export const HIDDEN = '[hidden]';
+const HIDDEN = '[hidden]';
 
 // Every repeat below has a most: one that starts again at each letter takes minutes on a long text.
 // "pass" alone is part of many words, such as "bypass" and "passed".

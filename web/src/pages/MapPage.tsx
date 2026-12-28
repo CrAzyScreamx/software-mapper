@@ -115,6 +115,7 @@ function MapView({ map, repository }: { map: CodeMap; repository: Repository }) 
             repositoryId={repository.id}
             onNote={setNote}
             onHit={(hit) => {
+              setOpened('');
               show({
                 level: hit.fileId ? 'files' : level === 'systems' ? 'components' : level,
                 component: hit.componentId,

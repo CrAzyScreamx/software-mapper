@@ -7,7 +7,7 @@ import { embedQuestion } from './embed.ts';
 
 export type FoundChunk = { fileId: string; path: string; startLine: number; code: string; score: number };
 export type Found = { componentId: string; name: string; score: number; chunks: FoundChunk[] };
-export type SearchResult = { match: Found | null; closest: { componentId: string; name: string } | null };
+type SearchResult = { match: Found | null; closest: { componentId: string; name: string } | null };
 
 const CANDIDATES = 40;
 const MOST_FILES = 5;
@@ -35,7 +35,7 @@ type Row = {
   startLine: number | null;
   names: string;
   text: string;
-  /** Null until the meaning of this text was read. */
+  /** Null until the meaning of this text was read, or without the model. */
   similarity: number | null;
   rank: number;
 };
@@ -46,14 +46,32 @@ function codeNames(question: string): string[] {
   return found.filter((word) => /[a-z][A-Z]|_|[./]\w/.test(word)).map((word) => word.toLowerCase());
 }
 
+/**
+ * Null when there is no search by meaning: nothing is indexed yet, so a question needn't wait for the model to load,
+ * or the model doesn't work. Names and text still find the most.
+ */
+async function readMeaning(db: Db, repositoryId: string, question: string): Promise<number[] | null> {
+  const [indexed] = await db
+    .select({ id: chunks.id })
+    .from(chunks)
+    .where(and(eq(chunks.repositoryId, repositoryId), isNotNull(chunks.embedding)))
+    .limit(1);
+  if (!indexed) return null;
+  return embedQuestion(question).catch((error: unknown) => {
+    console.error('A question is searched by its words only:', error);
+    return null;
+  });
+}
+
 async function readCandidates(
   db: Db,
   repositoryId: string,
   question: string,
 ): Promise<{ rows: Row[]; wordsAsked: number; found: Map<string, number> }> {
-  const similarity = sql<
-    number | null
-  >`1 - (${cosineDistance(chunks.embedding, await embedQuestion(question))})`;
+  const meaning = await readMeaning(db, repositoryId, question);
+  const similarity = meaning
+    ? sql<number | null>`1 - (${cosineDistance(chunks.embedding, meaning)})`
+    : sql<number | null>`null`;
   // Any word may match; Postgres itself splits the question, so nothing in it can act as a search command.
   const asked = `${question} ${codeNames(question).map(words).join(' ')}`;
   const query = sql`replace(plainto_tsquery('english', ${asked})::text, '&', '|')::tsquery`;
@@ -75,10 +93,12 @@ async function readCandidates(
   );
   const base = () => db.select(columns).from(chunks).leftJoin(files, eq(files.id, chunks.fileId));
   const [near, matching] = await Promise.all([
-    base()
-      .where(and(onMap, isNotNull(chunks.embedding)))
-      .orderBy(desc(similarity))
-      .limit(CANDIDATES),
+    meaning
+      ? base()
+          .where(and(onMap, isNotNull(chunks.embedding)))
+          .orderBy(desc(similarity))
+          .limit(CANDIDATES)
+      : [],
     base()
       .where(and(onMap, sql`${chunks.search} @@ ${query}`))
       .orderBy(desc(rank))

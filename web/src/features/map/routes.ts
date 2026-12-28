@@ -2,7 +2,7 @@ import type { Link } from 'shared/api';
 import { sure } from '../../lib/sure.ts';
 import type { Box, Layout } from './layout.ts';
 
-export type Point = [x: number, y: number];
+type Point = [x: number, y: number];
 export type Route = { link: Link; points: Point[] };
 
 type Side = 'left' | 'right';

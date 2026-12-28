@@ -55,8 +55,8 @@ test('times are written the way people say them', () => {
   expect(ago('2026-12-26T09:00:00Z', now)).toBe('2 days ago');
 });
 
-test('a month is a name, whether the server sends a date or a name', () => {
-  expect([monthName('2026-12'), monthName('December')]).toEqual(['December', 'December']);
+test('a month is shown by its name', () => {
+  expect(monthName('2026-12')).toBe('December');
 });
 
 test('files that share a name also show their folder', () => {

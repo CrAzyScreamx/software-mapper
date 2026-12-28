@@ -20,8 +20,6 @@ export type ConnectionFact = {
 export type Facts = {
   files: FileFacts[];
   connections: ConnectionFact[];
-  misread: number;
-  unresolved: number;
   leftOut: number;
 };
 
@@ -111,13 +109,11 @@ export async function readFacts(dir: string, steps: Steps = NO_STEPS): Promise<F
       });
   };
 
-  let unresolved = 0;
   for (const source of sources) {
     steps.at(source.path);
     const parsed = await parseFile(source.path, source.code);
     const link = linkImports(source, parsed, find);
     linked.set(source.path, link.file);
-    unresolved += link.unresolved;
     for (const target of link.targets)
       connect({ file: source.path, symbol: null }, { file: target, symbol: null }, 'import', 'certain');
     files.push({
@@ -140,8 +136,6 @@ export async function readFacts(dir: string, steps: Steps = NO_STEPS): Promise<F
   return {
     files,
     connections: [...connections.values()],
-    misread: files.filter((f) => f.misread).length,
-    unresolved,
     leftOut,
   };
 }
@@ -150,13 +144,12 @@ function linkImports(
   source: SourceText,
   parsed: ParsedFile,
   find: ModuleFinder,
-): { file: Linked; targets: string[]; outside: Set<string>; unresolved: number } {
+): { file: Linked; targets: string[]; outside: Set<string> } {
   const python = isPython(source.path);
   const bindings = new Map<string, Binding>();
   const stars: string[] = [];
   const outside = new Set<string>();
   const targets: string[] = [];
-  let unresolved = 0;
   for (const { from, names, reexport } of parsed.imports) {
     const target = find(source.path, from);
     const hits = new Set<string>();
@@ -178,21 +171,16 @@ function linkImports(
     }
     if (hits.size === 0 && target && 'file' in target) hits.add(target.file);
     targets.push(...hits);
-    if (hits.size > 0) continue;
-    if (target && 'outside' in target) {
-      if (!(python ? PYTHON_BUILTIN : NODE_BUILTIN).has(target.outside)) outside.add(target.outside);
-    } else if (
-      !/^(?:node|bun|virtual|https?):|\.(?!(?:[cm]?[jt]sx?|py)$)\w{2,5}(?:\?.*)?$/.test(from) ||
-      python
-    )
-      unresolved++;
+    const builtin = python ? PYTHON_BUILTIN : NODE_BUILTIN;
+    if (hits.size === 0 && target && 'outside' in target && !builtin.has(target.outside))
+      outside.add(target.outside);
   }
   const byName = new Map(parsed.symbols.map((symbol, i) => [symbol.name, i] as const).reverse());
   const mainExport =
     /^[ \t]*export\s+default\s+(?:async\s+)?(?:abstract\s+)?(?:function(?:\s*\*\s*|\s+)|class\s+)?([\w$]+)/m.exec(
       source.code,
     )?.[1] ?? null;
-  return { file: { source, parsed, byName, bindings, stars, mainExport }, targets, outside, unresolved };
+  return { file: { source, parsed, byName, bindings, stars, mainExport }, targets, outside };
 }
 
 /** Follows a name to where it is defined. A null symbol means the module itself, or something in it that isn't a function or class. */

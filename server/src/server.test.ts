@@ -13,6 +13,10 @@ import { enqueue } from './jobs/queue.ts';
 import { startServer } from './server.ts';
 
 vi.mock('./github/copy.ts', { spy: true });
+// A starting server removes all copies in its folder, and other test files are making theirs at the same time.
+vi.hoisted(() => {
+  process.env.DATA_DIR = `${process.env.DATA_DIR ?? ''}-server-test`;
+});
 
 const db = await testDb();
 const none = () => Promise.resolve();

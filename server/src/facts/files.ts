@@ -31,7 +31,7 @@ const GENERATED_TEXT =
 const SECRET_NAME =
   /^(?:\.env.*|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519).*|.*\.(?:pem|key|p12|pfx|jks|keystore)|(?:.*[._-])?(?:secrets?|credentials?)\.(?:json|ya?ml|toml|ini|env|txt))$/i;
 
-export const isSecretFile = (name: string): boolean => SECRET_NAME.test(name);
+const isSecretFile = (name: string): boolean => SECRET_NAME.test(name);
 
 /**
  * Every file path below `dir`, sorted, without skipped folders. Links are left out:
@@ -75,7 +75,7 @@ export const readClean = async (dir: string, path: string): Promise<string | nul
 const isMinified = (text: string): boolean =>
   text.length > 5000 && text.length / text.split('\n').length > 300;
 
-const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+export const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 /** The code files a map is made from, and how many were left out: generated, too large or not text. */
 export async function readSources(

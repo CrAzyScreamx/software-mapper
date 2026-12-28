@@ -138,9 +138,3 @@ export async function saveTexts(db: Db, componentId: string): Promise<void> {
         .values(rows.slice(at, at + 1000).map((row) => ({ ...row, repositoryId, componentId })));
   });
 }
-
-/** After an edit by the owner. */
-export async function indexComponent(db: Db, repositoryId: string, componentId: string): Promise<void> {
-  await saveTexts(db, componentId);
-  await embedMissing(db, { repositoryId, componentId });
-}

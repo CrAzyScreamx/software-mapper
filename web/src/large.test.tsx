@@ -199,3 +199,32 @@ test('the build page doesn’t take focus when it opens', async () => {
   await screen.findByRole('link', { name: 'Open map' });
   expect(document.activeElement).toBe(document.body);
 });
+
+test('after a filter is cleared, focus stays in the filter', async () => {
+  open(`/repositories/pricing/components/${LARGE}`);
+  await click('button', /^Show more of the/);
+  await screen.findByRole('heading', { name: `${LARGE}-20.ts` });
+  screen.getByRole('searchbox', { name: 'Filter files by path' }).focus();
+  type('Filter files by path', 'nowhere');
+  await screen.findByText('No path contains “nowhere”.');
+  type('Filter files by path', '');
+  await screen.findByRole('heading', { name: `${LARGE}-0.ts` });
+  await act(() => new Promise((done) => setTimeout(done, 100)));
+  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Filter files by path' }));
+});
+
+test('a question never takes focus from its box, also when it leads back to an opened component', async () => {
+  open('/repositories/market?level=files&component=payments');
+  await click('button', /^Checkout/);
+  await screen.findByRole('group', { name: 'Files of Checkout' });
+  const box = 'Ask what an agent would ask';
+  screen.getByRole('searchbox', { name: box }).focus();
+  for (const [question, name] of [
+    ['catalog', 'Catalog'],
+    ['checkout', 'Checkout'],
+  ] as const) {
+    type(box, question);
+    await screen.findByRole('group', { name: `Files of ${name}` });
+  }
+  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: box }));
+});

@@ -1,5 +1,5 @@
 type Range = { name: string; startLine: number; endLine: number };
-export type Piece = { startLine: number; endLine: number; names: string; text: string };
+type Piece = { startLine: number; endLine: number; names: string; text: string };
 
 const MOST_LINES = 60;
 const FEW_LINES = 12;

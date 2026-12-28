@@ -15,7 +15,7 @@ const MAX_UNITS = 200;
 /** For all paths together, which keeps the request under 15,000 tokens. */
 const PATH_CHARACTERS = 30_000;
 const FILES_AS_UNITS = 60;
-export const GROUP_OUTPUT = 8000;
+const GROUP_OUTPUT = 8000;
 
 /** The end of a path says most, so that is what stays. */
 export const shortPath = (path: string, most: number): string =>

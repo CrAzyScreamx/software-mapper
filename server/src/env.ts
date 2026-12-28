@@ -18,7 +18,7 @@ const envSchema = z.object({
   GITHUB_API_URL: origin.default('https://api.github.com'),
 });
 
-export type Env = z.infer<typeof envSchema>;
+type Env = z.infer<typeof envSchema>;
 
 /** Throws one message that names every setting to fix, without repeating their values. */
 export function parseEnv(source: Record<string, string | undefined>): Env {

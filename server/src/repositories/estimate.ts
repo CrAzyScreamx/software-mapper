@@ -6,13 +6,16 @@ import { estimateBuild } from '../maps/estimate.ts';
 import { findAvailable } from './service.ts';
 
 const KEEP_MS = 60 * 60_000;
-/** For so long a result is given without looking for a newer commit. Otherwise a busy repository never gets an answer. */
+/**
+ * For so long a result is given without looking for a newer commit, or a busy repository would never get an answer.
+ * A failure is told only for so long: the owner's next visit starts a new count.
+ */
 const FRESH_MS = 60_000;
 
 type Count =
   | { state: 'counting' }
   | { state: 'ready'; estimate: Estimate; commit: string; at: number }
-  | { state: 'failed'; error: unknown };
+  | { state: 'failed'; error: unknown; at: number };
 
 // ponytail: in memory, so a restart counts again. One entry per repository.
 const counts = new Map<number, Count>();
@@ -23,15 +26,15 @@ let last: Promise<void> = Promise.resolve();
 export async function readEstimate(db: Db, githubId: number): Promise<EstimateAnswer> {
   const known = counts.get(githubId);
   if (known?.state === 'counting') return known;
-  if (known?.state === 'failed') {
+  const age = known === undefined ? Infinity : Date.now() - known.at;
+  if (known?.state === 'failed' && age < FRESH_MS) {
     counts.delete(githubId);
     throw known.error;
   }
-  const age = known === undefined ? Infinity : Date.now() - known.at;
-  if (known !== undefined && age < FRESH_MS) return { state: 'ready', estimate: known.estimate };
+  if (known?.state === 'ready' && age < FRESH_MS) return { state: 'ready', estimate: known.estimate };
 
   const found = await findAvailable(db, githubId);
-  if (known !== undefined && age < KEEP_MS) {
+  if (known?.state === 'ready' && age < KEEP_MS) {
     const commit = await readNewestCommit(await codeToken(db, found), found.name);
     if (commit === known.commit) return { state: 'ready', estimate: known.estimate };
   }
@@ -51,6 +54,6 @@ async function count(db: Db, found: GitHubRepository): Promise<void> {
       counts.set(githubId, { state: 'ready', estimate, commit, at: Date.now() });
     });
   } catch (error) {
-    counts.set(githubId, { state: 'failed', error });
+    counts.set(githubId, { state: 'failed', error, at: Date.now() });
   }
 }

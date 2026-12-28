@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Db } from '../db/client.ts';
 import { continueBuild, stopBuild } from '../jobs/queue.ts';
-import { indexComponent } from '../lookups/index.ts';
+import { embedMissing, saveTexts } from '../lookups/index.ts';
 import { validate } from '../validate.ts';
 import {
   keepOwnText,
@@ -38,9 +38,12 @@ const ownText = validate(
 
 /** Search follows an edit. If that fails the edit is still saved, and the next build repairs the search. */
 async function reindex(db: Db, repositoryId: string, componentId: string): Promise<void> {
-  await indexComponent(db, repositoryId, componentId).catch((error: unknown) => {
+  const log = (error: unknown): void => {
     console.error('An edited explanation could not be indexed:', error);
-  });
+  };
+  await saveTexts(db, componentId).catch(log);
+  // Not waited for: the first time, the search model is downloaded.
+  void embedMissing(db, { repositoryId, componentId }).catch(log);
 }
 
 export const mapRoutes = (db: Db) =>

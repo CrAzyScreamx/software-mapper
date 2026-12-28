@@ -8,11 +8,9 @@ export const paragraphs = (text: string) => text.split(/\n+/).filter((line) => l
 export const longDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
-/** Accepts `2026-12` or a name that is ready to show. */
+/** The name of a month such as `2026-12`. */
 export const monthName = (month: string) =>
-  /^\d{4}-\d{2}/.test(month)
-    ? new Date(`${month.slice(0, 7)}-15T12:00:00`).toLocaleDateString('en-US', { month: 'long' })
-    : month;
+  new Date(`${month}-15T12:00:00`).toLocaleDateString('en-US', { month: 'long' });
 
 const relative = new Intl.RelativeTimeFormat('en-US');
 export function ago(iso: string, now = Date.now()) {

@@ -2,7 +2,7 @@ import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Link } from 'shared/api';
 import type { Db } from '../db/client.ts';
-import { connections, files, outsideConnections } from '../db/schema.ts';
+import { components, connections, files, outsideConnections } from '../db/schema.ts';
 import { isTest } from '../facts/read.ts';
 
 /** What components use of each other, strongest first. Guesses and tests are left out. */
@@ -37,6 +37,26 @@ export async function readLinks(db: Pick<Db, 'select'>, repositoryId: string): P
     links.set(from + to, link);
   }
   return [...links.values()].sort((a, b) => b.weight - a.weight);
+}
+
+type Named = { id: string; name: string };
+
+/** What one component uses, and what uses it, strongest first. */
+export async function readUses(
+  db: Pick<Db, 'select'>,
+  repositoryId: string,
+  componentId: string,
+): Promise<{ uses: Named[]; usedBy: Named[] }> {
+  const rows = await db
+    .select({ id: components.id, name: components.name })
+    .from(components)
+    .where(eq(components.repositoryId, repositoryId));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const links = await readLinks(db, repositoryId);
+  return {
+    uses: links.filter((link) => link.from === componentId).flatMap((link) => byId.get(link.to) ?? []),
+    usedBy: links.filter((link) => link.to === componentId).flatMap((link) => byId.get(link.from) ?? []),
+  };
 }
 
 type Listed = { id: string; path: string; lines: number };

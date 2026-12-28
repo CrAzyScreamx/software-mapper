@@ -3,7 +3,7 @@ import { NO_STEPS } from './files.ts';
 import type { Steps } from './files.ts';
 
 /** Reads a small settings file such as package.json, or null. Only called with paths from the file list. */
-export type ReadText = (path: string) => Promise<string | null>;
+type ReadText = (path: string) => Promise<string | null>;
 /** A found file, a package outside the repository, or neither. */
 export type Target = { file: string } | { outside: string } | null;
 export type ModuleFinder = (from: string, module: string) => Target;
@@ -42,7 +42,7 @@ const strings = (value: unknown): string[] =>
         : [];
 
 /** JSON that may hold comments and trailing commas, as tsconfig.json does. */
-export function parseLooseJson(text: string): Json {
+function parseLooseJson(text: string): Json {
   const plain = text
     // The ends are optional: looking for a missing one again from every quote takes minutes on a long file.
     .replace(/("(?:\\.|[^"\\])*"?)|\/\/.*|\/\*[\s\S]*?(?:\*\/|$)/g, (_, quoted?: string) => quoted ?? '')

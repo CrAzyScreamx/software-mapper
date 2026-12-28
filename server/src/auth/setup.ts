@@ -20,7 +20,7 @@ export class PageError extends Error {
 /** No 0, 1, I or O, which are easy to mix up. 32 characters, so 20 of them hold 100 random bits: no need to slow down guesses. */
 const LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
-export async function hasOwner(db: Db): Promise<boolean> {
+async function hasOwner(db: Db): Promise<boolean> {
   return (await db.$count(owner)) > 0;
 }
 

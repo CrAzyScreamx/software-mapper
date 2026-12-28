@@ -133,27 +133,25 @@ export function SystemsMap({ map, selected, onPick }: Props) {
                   </Fragment>
                 );
               })}
-              {routes
-                .filter(({ link }) => links.length <= 25 || hot.has(link))
-                .map((route) => (
-                  <Box
-                    key={`${route.link.from}|${route.link.to}`}
-                    component="span"
-                    sx={{
-                      position: 'absolute',
-                      p: '0 2px',
-                      background: color.ground,
-                      fontSize: '.93em',
-                      lineHeight: 1.2,
-                      color: color.light,
-                      pointerEvents: 'none',
-                    }}
-                    style={labelAt(route, layout.gutter)}
-                  >
-                    <Hidden>Connections: </Hidden>
-                    {counts.get(`${route.link.from}|${route.link.to}`)}
-                  </Box>
-                ))}
+              {routes.map((route) => (
+                <Box
+                  key={`${route.link.from}|${route.link.to}`}
+                  component="span"
+                  sx={{
+                    position: 'absolute',
+                    p: '0 2px',
+                    background: color.ground,
+                    fontSize: '.93em',
+                    lineHeight: 1.2,
+                    color: color.light,
+                    pointerEvents: 'none',
+                  }}
+                  style={labelAt(route, layout.gutter)}
+                >
+                  <Hidden>Connections: </Hidden>
+                  {counts.get(`${route.link.from}|${route.link.to}`)}
+                </Box>
+              ))}
             </>
           ),
         };

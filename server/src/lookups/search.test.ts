@@ -10,7 +10,7 @@ import { writeSample } from '../facts/samples/write.ts';
 import { makeUnits } from '../maps/group.ts';
 import { refreshComponents, saveFacts, saveGrouping } from '../maps/store.ts';
 import { saveOwnText } from '../maps/view.ts';
-import { embedMissing, indexComponent, saveChunks, saveTexts } from './index.ts';
+import { embedMissing, saveChunks, saveTexts } from './index.ts';
 import { answerQuestion, readLookups, writeAnswer } from './lookup.ts';
 
 // The real search model, kept in the data folder so it is downloaded only once.
@@ -358,7 +358,8 @@ test("an owner's words are what is found and answered", async () => {
     text: 'The carrier pigeon desk: birds take the letters.',
     version: email?.codeHash ?? '',
   });
-  await indexComponent(db, maps.shop, email?.id ?? '');
+  await saveTexts(db, email?.id ?? '');
+  await embedMissing(db, { repositoryId: maps.shop, componentId: email?.id });
   const { answer } = await answerQuestion(db, maps.shop, 'Where are the carrier pigeons?');
   expect(answer).toMatchObject({
     name: 'Email',
@@ -385,7 +386,8 @@ test('a text cut through an emoji is still answered', async () => {
     .where(and(eq(components.repositoryId, maps.shop), eq(components.name, 'Cart')));
   const text = `Zebra crossing. ${'x'.repeat(3983)}😀 end`;
   await saveOwnText(db, maps.shop, cart?.id ?? '', { text, version: cart?.codeHash ?? '' });
-  await indexComponent(db, maps.shop, cart?.id ?? '');
+  await saveTexts(db, cart?.id ?? '');
+  await embedMissing(db, { repositoryId: maps.shop, componentId: cart?.id });
   const { answer } = await answerQuestion(db, maps.shop, 'zebra\0crossing');
   expect(answer?.explanation).toHaveLength(4000);
 });

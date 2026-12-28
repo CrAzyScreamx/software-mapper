@@ -22,7 +22,6 @@ function palette(main: string) {
   const dark = hsb(hue, saturation, value * 0.382);
   const ground = hsb(hue, saturation, value * 0.382 * 0.618);
   return {
-    main,
     accent: hsb(hue - 137.5, saturation, 0.95),
     light: hsb(hue, saturation * 0.382, 0.81),
     dark,

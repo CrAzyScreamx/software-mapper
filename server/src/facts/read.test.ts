@@ -26,7 +26,7 @@ describe('sample repositories', () => {
     const facts = await readFacts(await writeSample(name));
     const expected = await readFile(new URL(`./samples/${name}.expected.txt`, import.meta.url), 'utf8');
     expect(describeAll(facts)).toEqual(expected.trim().split(/\r?\n/));
-    expect([facts.misread, facts.unresolved]).toEqual([0, 0]);
+    expect(facts.files.filter((file) => file.misread)).toEqual([]);
   });
 
   test('outside packages and services are recorded by name, without the standard library', async () => {
@@ -61,7 +61,7 @@ test('required modules, circular exports and broken files', async () => {
   });
   const facts = await readFacts(dir);
   expect(describeAll(facts)).toContain('call certain a.js#start > b.js#run');
-  expect(facts.misread).toBe(1);
+  expect(facts.files.filter((file) => file.misread)).toHaveLength(1);
   expect(facts.files.find((f) => f.path === 'broken.py')?.symbols[0]?.name).toBe('ok');
 });
 

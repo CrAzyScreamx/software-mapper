@@ -34,7 +34,7 @@ export function Code({ snippet, sx = {} }: Props) {
             component="span"
             sx={{
               flex: 'none',
-              minWidth: '1.6em',
+              minWidth: '3.6em',
               pr: '1em',
               textAlign: 'right',
               color: color.mute,

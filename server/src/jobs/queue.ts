@@ -15,7 +15,7 @@ const MAX_ATTEMPTS = 3;
 const LEASE = sql`now() + interval '2 minutes'`;
 const ACTIVE: Build['state'][] = ['queued', 'reading', 'grouping', 'explaining', 'indexing'];
 
-export const isActive = (build: Build): boolean => ACTIVE.includes(build.state);
+const isActive = (build: Build): boolean => ACTIVE.includes(build.state);
 
 export async function newestBuild(db: Connection, repositoryId: string): Promise<Build | undefined> {
   const [build] = await db

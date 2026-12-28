@@ -2,7 +2,6 @@
 export const clamp = (lines: number) => ({
   display: '-webkit-box',
   WebkitLineClamp: String(lines),
-
   WebkitBoxOrient: 'vertical' as const,
   overflow: 'hidden',
 });

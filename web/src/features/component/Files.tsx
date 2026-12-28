@@ -101,6 +101,8 @@ export function Files({ path, version, first, count }: Props) {
   useEffect(() => {
     const timer = setTimeout(() => {
       setQ(text.trim());
+      // After the filter, the list starts again. Opening the next files would take focus from the filter.
+      if (text.trim()) setMore(false);
     }, 300);
     return () => {
       clearTimeout(timer);

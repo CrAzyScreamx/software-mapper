@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
@@ -11,6 +10,7 @@ import {
   symbols,
   systems,
 } from '../db/schema.ts';
+import { hashOf } from '../facts/files.ts';
 import { isTest } from '../facts/read.ts';
 import type { Facts, FileFacts } from '../facts/read.ts';
 import { nearestIn } from './group.ts';
@@ -36,7 +36,6 @@ const COMMON_NAME =
   /^(?:index|main|mod|app|server|client|config|settings|constants|types|utils?|helpers?|common|base|core|models?|schemas?|services?|routes?|router|views?|urls|admin|apps|forms|api|page|layout|loading|error|route|setup|conftest|tests?|__\w+__)\.[\w.]+$/i;
 /** Search data and lists of names are indexed, and Postgres refuses very long values there. */
 const LONGEST_NAME = 200;
-export const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
 /** The `codeHash` of a component without files. */
 export const NO_CODE = hashOf('');
 

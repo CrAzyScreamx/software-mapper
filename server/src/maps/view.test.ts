@@ -7,6 +7,7 @@ import { fakeClaude } from '../claude/fake.ts';
 import { createApp } from '../app.ts';
 import { builds, chunks, components, connections, files, jobs } from '../db/schema.ts';
 import { writeFiles, writeSample } from '../facts/samples/write.ts';
+import { embed } from '../lookups/embed.ts';
 import { runUpdate } from './build.ts';
 import { readLinks } from './links.ts';
 import { mapRoutes } from './routes.ts';
@@ -14,7 +15,7 @@ import { explained, GOOD, good, mapTools } from './testing.ts';
 import { keepOwnText, readBuild, readCodeMap, readComponent, saveOwnText, useClaudeText } from './view.ts';
 
 vi.mock('../lookups/embed.ts', () => ({
-  embed: (texts: string[]) => Promise.resolve(texts.map(() => new Array<number>(384).fill(0.05))),
+  embed: vi.fn((texts: string[]) => Promise.resolve(texts.map(() => new Array<number>(384).fill(0.05)))),
 }));
 
 const { db, newRepository, run } = await mapTools();
@@ -28,6 +29,22 @@ test('an update that waits is said to be queued', async () => {
   await db.insert(jobs).values({ repositoryId: other, kind: 'build', status: 'running' });
   expect((await readBuild(db, id)).waitingFor).toMatch(/^me\/r\d+$/);
   expect((await readBuild(db, other)).waitingFor).toBeNull();
+});
+
+test('saving an edit does not wait for the search model', async () => {
+  const id = await newRepository();
+  await run(id, await writeSample('shop'), await fakeClaude(good));
+  const [component] = await db.select().from(components).where(eq(components.repositoryId, id));
+  // The first time, the model is downloaded.
+  vi.mocked(embed).mockReturnValueOnce(new Promise(() => undefined));
+  const saved = mapRoutes(db).request(`/${id}/components/${component?.id}/explanation`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: 'Zebra words.', version: 'x' }),
+  });
+  const waited = new Promise((resolve) => setTimeout(resolve, 3000, 'still waiting'));
+  expect(await Promise.race([saved, waited])).toMatchObject({ status: 200 });
+  expect(await db.$count(chunks, eq(chunks.text, 'Zebra words.'))).toBe(1);
 });
 
 test('an update explains only what changed, and an edit is kept and flagged', async () => {

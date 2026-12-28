@@ -36,11 +36,8 @@ function price(code: Size, tests: Size): number {
 }
 
 /** From a real copy. Reads the files, asks Claude nothing. */
-export async function estimateBuild(
-  dir: string,
-  signal?: AbortSignal,
-): Promise<Pick<Estimate, 'lines' | 'cost' | 'folders'>> {
-  const sources = (await readApart('sources', dir, signal)).sources.filter((file) => file.code);
+export async function estimateBuild(dir: string): Promise<Pick<Estimate, 'lines' | 'cost' | 'folders'>> {
+  const sources = (await readApart('sources', dir)).sources.filter((file) => file.code);
   const units = makeUnits(sources);
   const size = (tests: boolean): Size => {
     const files = sources.filter((file) => isTest(file.path) === tests);

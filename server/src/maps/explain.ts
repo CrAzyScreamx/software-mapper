@@ -33,7 +33,7 @@ const LONGEST_NAME = 60;
 const LONGEST_PATH = 120;
 /** For the line that says what was cut off. */
 const REST_CHARACTERS = 230;
-export const EXPLAIN_OUTPUT = 4000;
+const EXPLAIN_OUTPUT = 4000;
 
 /** Kept in place of an explanation when Claude gave none for this code. */
 export const NO_EXPLANATION =

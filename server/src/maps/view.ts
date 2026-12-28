@@ -16,7 +16,7 @@ import { components, connections, files, repositories, symbols, systems } from '
 import { continueAdds, isWaiting, newestBuild, waitingFor } from '../jobs/queue.ts';
 import { toRepository } from '../repositories/service.ts';
 import { NO_EXPLANATION } from './explain.ts';
-import { mainFirst, readLinks, readOutside } from './links.ts';
+import { mainFirst, readLinks, readOutside, readUses } from './links.ts';
 import { NO_CODE } from './store.ts';
 
 const SNIPPET_LINES = 40;
@@ -131,17 +131,6 @@ export async function readComponent(
     .where(oneComponent(repositoryId, componentId));
   if (!found) throw missing();
   const { component, system } = found;
-  const names = new Map(
-    (
-      await db
-        .select({ id: components.id, name: components.name })
-        .from(components)
-        .where(eq(components.repositoryId, repositoryId))
-    ).map((row) => [row.id, row.name]),
-  );
-  const links = await readLinks(db, repositoryId);
-  const named = (ids: string[]): { id: string; name: string }[] =>
-    ids.flatMap((id) => ({ id, name: names.get(id) ?? '' }));
   const own = await listFiles(db, repositoryId, componentId);
   return {
     id: component.id,
@@ -149,8 +138,7 @@ export async function readComponent(
     system,
     lines: component.lines,
     explanation: toExplanation(component),
-    uses: named(links.filter((link) => link.from === componentId).map((link) => link.to)),
-    usedBy: named(links.filter((link) => link.to === componentId).map((link) => link.from)),
+    ...(await readUses(db, repositoryId, componentId)),
     outside: await readOutside(db, componentId),
     fileCount: own.length,
     files: await readDetails(db, own.slice(0, FIRST_FILES)),

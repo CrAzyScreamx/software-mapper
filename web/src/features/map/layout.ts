@@ -13,7 +13,7 @@ export type Layout = {
   columns: number;
   height: number;
 };
-export type Group = { id: string; items: { id: string; name: string }[] };
+type Group = { id: string; items: { id: string; name: string }[] };
 
 const MOST_COLUMNS = 4;
 

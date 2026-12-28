@@ -93,25 +93,17 @@ type Props = {
 
 export function ComponentInspector({ heading, map, component, level, fileId }: Props) {
   const repositoryId = map.repository.id;
+  const address = apiPath(repositoryId, `/components/${encodeURIComponent(component.id)}`);
   const {
     data: detail,
     error,
     reload,
-  } = useApi<ComponentDetail>(
-    apiPath(repositoryId, `/components/${encodeURIComponent(component.id)}`),
-    undefined,
-    `${versionOf(map.repository)} ${component.state}`,
-  );
+  } = useApi<ComponentDetail>(address, undefined, `${versionOf(map.repository)} ${component.state}`);
   // The component brings only its first files.
-  const beyond = level === 'files' && detail && !detail.files.some(({ id }) => id === fileId);
-  const path = beyond ? map.files.find(({ id }) => id === fileId)?.path : undefined;
+  const listed = level === 'files' ? map.files.find(({ id }) => id === fileId) : undefined;
+  const beyond = listed && detail && !detail.files.some(({ id }) => id === fileId);
   const page = useApi<FilePage>(
-    path
-      ? apiPath(
-          repositoryId,
-          `/components/${encodeURIComponent(component.id)}/files?q=${encodeURIComponent(path)}`,
-        )
-      : null,
+    beyond ? `${address}/files?q=${encodeURIComponent(listed.path)}` : null,
     undefined,
     versionOf(map.repository),
   );
@@ -127,9 +119,8 @@ export function ComponentInspector({ heading, map, component, level, fileId }: P
   );
 
   if (level === 'files') {
-    const listed = map.files.find(({ id }) => id === fileId);
     if (!listed) return <Heading at={heading} name={component.name} detail="This component has no files." />;
-    const shown = path ? page.data?.files : detail?.files;
+    const shown = beyond ? page.data?.files : detail?.files;
     const file = shown?.find(({ id }) => id === fileId);
     return (
       <>

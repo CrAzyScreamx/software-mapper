@@ -84,8 +84,8 @@ export type Lookup = {
     componentId: string;
     name: string;
     explanation: string;
-    uses: string[];
-    usedBy: string[];
+    uses: { id: string; name: string }[];
+    usedBy: { id: string; name: string }[];
     snippets: Snippet[];
   } | null;
   /** Set when nothing matched. */

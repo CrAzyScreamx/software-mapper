@@ -1481,7 +1481,7 @@
           "type": "numeric(12, 6)",
           "primaryKey": false,
           "notNull": true,
-          "default": 50
+          "default": 20
         }
       },
       "indexes": {},

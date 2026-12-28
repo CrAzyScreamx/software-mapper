@@ -173,7 +173,7 @@ test('settings keep keys encrypted and show only the ending', async () => {
   const month = new Date().toISOString().slice(0, 7);
   expect(await json(call('GET', '/api/settings'))).toEqual({
     claude: { active: null, apiKeyEnding: null, subscriptionUntil: null },
-    spending: { month, spent: 0, limit: 50 },
+    spending: { month, spent: 0, limit: 20 },
     github: { repositories: 1, installUrl: `${env.GITHUB_URL}/apps/software-mapper-test/installations/new` },
   });
   expect((await call('PUT', '/api/settings/claude/active', { access: 'apiKey' })).status).toBe(409);

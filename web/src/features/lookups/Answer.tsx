@@ -9,7 +9,6 @@ import { paragraphs } from '../../lib/format.ts';
 import { color } from '../../lib/palette.ts';
 import { paths } from '../../lib/paths.ts';
 import { mono } from '../../theme.ts';
-import { sure } from '../../lib/sure.ts';
 
 type Props = { repositoryId: string; lookup: Lookup; map: CodeMap | undefined };
 
@@ -25,15 +24,13 @@ export function Answer({ repositoryId, lookup, map }: Props) {
       Open {name}
     </Button>
   );
-  // An answer holds names only. A name shared by two components can't be linked.
-  const target = (name: string, i: number) => {
-    const found = map?.components.filter((component) => component.name === name) ?? [];
-    return {
-      key: `${i}${name}`,
-      name,
-      to: found.length === 1 ? paths.component(repositoryId, sure(found[0]).id) : undefined,
-    };
-  };
+  // The component may be gone since the answer was given.
+  const onMap = new Set(map?.components.map(({ id }) => id));
+  const target = ({ id, name }: { id: string; name: string }) => ({
+    key: id,
+    name,
+    to: onMap.has(id) ? paths.component(repositoryId, id) : undefined,
+  });
   return (
     <Box component="section" aria-label="Answer" sx={{ overflow: 'auto', p: '1.6rem 2rem 2rem' }}>
       <Box sx={{ maxWidth: '50rem' }}>

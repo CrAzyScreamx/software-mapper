@@ -70,7 +70,7 @@ export const settings = pgTable(
     apiKeyEnding: text(),
     subscriptionTokenEncrypted: text(),
     subscriptionUntil: time(),
-    monthlyLimit: money().notNull().default(50),
+    monthlyLimit: money().notNull().default(20),
   },
   (t) => [check('settings_single_row', sql`${t.id} = 1`)],
 );

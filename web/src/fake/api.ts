@@ -117,6 +117,8 @@ function buildOf(map: CodeMap, state: Build['state'], percent: number): Build {
   };
 }
 
+const short = ({ id, name }: Part) => ({ id, name });
+
 function makeStore(
   repository: Repository,
   parts: Part[],
@@ -149,7 +151,6 @@ function makeStore(
     ? []
     : market.questions.map(({ question, component, file, found }, i): Lookup => {
         const part = sure(parts.find(({ id }) => id === component));
-        const names = (ids: string[]) => ids.map((id) => sure(parts.find((other) => other.id === id)).name);
         return {
           id: String(i),
           question,
@@ -159,8 +160,8 @@ function makeStore(
                 componentId: part.id,
                 name: part.name,
                 explanation: file ? sure(part.files[file]).text : sure(part.text.split('\n')[0]),
-                uses: names(part.uses),
-                usedBy: names(parts.filter((other) => other.uses.includes(part.id)).map(({ id }) => id)),
+                uses: part.uses.map((id) => short(sure(parts.find((other) => other.id === id)))),
+                usedBy: parts.filter((other) => other.uses.includes(part.id)).map(short),
                 snippets: [snippetOf(part, file)],
               }
             : null,
@@ -186,7 +187,6 @@ function snippetOf(part: Part, index: number): Snippet {
 function detailOf({ map, parts, explanations }: Store, id: string): ComponentDetail | null {
   const part = parts.find((candidate) => candidate.id === id);
   if (!part) return null;
-  const short = (other: Part) => ({ id: other.id, name: other.name });
   const outside: Record<string, string[]> = { payments: ['Stripe'], emails: ['Postmark'] };
   return {
     id,

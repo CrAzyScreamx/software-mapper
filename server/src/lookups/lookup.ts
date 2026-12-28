@@ -47,7 +47,8 @@ export async function answerQuestion(db: Db, repositoryId: string, asked: string
     const all = await db.select().from(components).where(eq(components.repositoryId, repositoryId));
     const names = new Map(all.map((row) => [row.id, row.name]));
     const links = await readLinks(db, repositoryId);
-    const named = (ids: string[]): string[] => ids.flatMap((id) => names.get(id) ?? []).slice(0, MOST_NAMES);
+    const named = (ids: string[]) =>
+      ids.slice(0, MOST_NAMES).map((id) => ({ id, name: names.get(id) ?? '' }));
     const own = all.find((row) => row.id === match.componentId);
     answer = {
       componentId: match.componentId,
@@ -87,8 +88,8 @@ export function writeAnswer({ answer, closest }: Lookup): string {
   }
   const lines = [`Component: ${answer.name}`];
   if (answer.explanation) lines.push(answer.explanation);
-  if (answer.uses.length > 0) lines.push(`Uses: ${answer.uses.join(', ')}`);
-  if (answer.usedBy.length > 0) lines.push(`Used by: ${answer.usedBy.join(', ')}`);
+  if (answer.uses.length > 0) lines.push(`Uses: ${answer.uses.map((use) => use.name).join(', ')}`);
+  if (answer.usedBy.length > 0) lines.push(`Used by: ${answer.usedBy.map((use) => use.name).join(', ')}`);
   for (const { path, startLine, code } of answer.snippets) {
     const fence = '`'.repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
     lines.push(

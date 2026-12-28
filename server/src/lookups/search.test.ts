@@ -259,13 +259,21 @@ async function askAsAgent(
 
 test('an agent gets its answer over MCP, only from the repository of its token, and it is kept', async () => {
   const token = (await createAgentToken(db, maps.booking))?.token ?? '';
+  const [rooms] = await db
+    .select()
+    .from(components)
+    .where(and(eq(components.repositoryId, maps.booking), eq(components.name, 'Rooms')));
   const answer = await askAsAgent('booking', token, 'charge_card');
   expect(answer.status).toBe(200);
   expect(answer.text).toContain('Component: Payments');
+  expect(answer.text).toMatch(/Used by: [^{}]*Rooms/);
   expect(answer.text).toContain('src/booking/payments/charges.py:');
   expect((await readLookups(db, maps.booking))[0]).toMatchObject({
     question: 'charge_card',
-    answer: { name: 'Payments' },
+    answer: {
+      name: 'Payments',
+      usedBy: expect.arrayContaining([{ id: rooms?.id, name: 'Rooms' }]) as unknown,
+    },
   });
 
   // The shop has this function, but this token must not say so.

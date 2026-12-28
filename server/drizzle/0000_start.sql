@@ -151,7 +151,7 @@ CREATE TABLE "settings" (
 	"api_key_ending" text,
 	"subscription_token_encrypted" text,
 	"subscription_until" timestamp with time zone,
-	"monthly_limit" numeric(12, 6) DEFAULT 50 NOT NULL,
+	"monthly_limit" numeric(12, 6) DEFAULT 20 NOT NULL,
 	CONSTRAINT "settings_single_row" CHECK ("settings"."id" = 1)
 );
 --> statement-breakpoint

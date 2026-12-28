@@ -8,7 +8,7 @@ import type { ComponentDetail, FileDetail } from 'shared/api';
 import { Code } from '../components/Code.tsx';
 import { Connections, Fact } from '../components/Connections.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
-import { LoadFailed, Loading } from '../components/PageState.tsx';
+import { LoadFailed, Loading, RepositoryNotFound } from '../components/PageState.tsx';
 import { ExplanationPanel } from '../features/component/ExplanationPanel.tsx';
 import { useApi } from '../hooks/useApi.ts';
 import { useRepository } from '../hooks/useShell.ts';
@@ -64,11 +64,12 @@ export function ComponentPage() {
   const { repositoryId, repository } = useRepository();
   const { componentId = '' } = useParams();
   const path = apiPath(repositoryId, `/components/${encodeURIComponent(componentId)}`);
-  const { data, error, reload, setData } = useApi<ComponentDetail>(path);
+  const { data, error, reload, setData } = useApi<ComponentDetail>(path, undefined, repository?.mappedAt);
+  if (!repository) return <RepositoryNotFound />;
   if (!data)
     return (
       <>
-        <PageHeader title={repository?.name ?? 'Component'} />
+        <PageHeader title={repository.name} />
         {error ? (
           <LoadFailed title="The component didn’t load" error={error} onRetry={reload} />
         ) : (
@@ -112,7 +113,7 @@ export function ComponentPage() {
               to={paths.map(repositoryId, { level: 'systems', component: data.id })}
               sx={crumb}
             >
-              {repository?.name}
+              {repository.name}
             </Link>
             <span aria-hidden="true">/</span>
             <Link component={RouterLink} to={showOnMap} sx={crumb}>

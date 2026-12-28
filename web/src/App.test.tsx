@@ -144,6 +144,7 @@ test('changed code offers both texts', async () => {
 test('a build starts with the chosen limit, stops and continues', async () => {
   const router = open('/new/1');
   await screen.findByText('About $1.90');
+  expect(screen.getByLabelText<HTMLInputElement>('Spending limit ($)').value).toBe('3.00');
   type('Spending limit ($)', '0');
   await screen.findByText('Enter an amount above 0.');
   type('Spending limit ($)', '1');
@@ -171,16 +172,17 @@ test('lookups show the answer an agent got, and the questions without one', asyn
   expect(within(screen.getByRole('region', { name: 'Questions' })).getAllByRole('button')).toHaveLength(1);
 });
 
-test('the agent command appears only after a token is created', async () => {
+test('the agent command appears once, and only replacing a token asks first', async () => {
   open('/settings');
-  await screen.findByRole('heading', { name: 'Agents' });
-  expect(screen.queryByRole('region', { name: 'Command' })).toBeNull();
   await click('button', 'Create command');
-  expect(calls).not.toHaveBeenCalled();
-  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Create command' }));
   expect((await screen.findByRole('region', { name: 'Command' })).textContent).toContain('/mcp/market');
+  expect(calls.mock.calls).toEqual([['POST /api/repositories/market/token']]);
   fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'pricing' } });
   expect(screen.queryByRole('region', { name: 'Command' })).toBeNull();
+  await click('button', 'Replace token');
+  expect(calls).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Replace token' }));
+  expect((await screen.findByRole('region', { name: 'Command' })).textContent).toContain('/mcp/pricing');
 });
 
 test('a map is deleted only after a second click', async () => {

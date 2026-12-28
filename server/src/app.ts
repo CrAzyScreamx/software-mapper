@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ApiError } from 'shared/api';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -22,7 +23,8 @@ const MAX_BYTES = 1024 * 1024;
 
 const fail = (message: string): ApiError => ({ error: message });
 
-export function createApp(db: Db): Hono {
+/** `web`: the folder with the built web app. */
+export function createApp(db: Db, web = WEB): Hono {
   const app = new Hono();
 
   app.onError((error, c) => {
@@ -35,16 +37,18 @@ export function createApp(db: Db): Hono {
   app.use(
     secureHeaders({
       contentSecurityPolicy: {
-        defaultSrc: ["'self'"],
+        defaultSrc: ["'none'"],
+        scriptSrc: ["'self'"],
+        connectSrc: ["'self'"],
         // MUI writes its styles into the page.
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:'],
+        imgSrc: ["'self'"],
+        // Vite puts small fonts into the style sheet.
         fontSrc: ["'self'", 'data:'],
         // Setup sends a form to GitHub.
         formAction: ["'self'", env.GITHUB_URL],
         frameAncestors: ["'none'"],
         baseUri: ["'none'"],
-        objectSrc: ["'none'"],
       },
       // Stricter values make browsers hide our own origin in some requests, which requireOwnOrigin needs.
       referrerPolicy: 'strict-origin-when-cross-origin',
@@ -76,8 +80,17 @@ export function createApp(db: Db): Hono {
 
   app.all('/api/*', (c) => c.json(fail('There is nothing at this address.'), 404));
   app.all('/mcp/*', (c) => c.json(fail('There is nothing at this address.'), 404));
-  app.use(serveStatic({ root: WEB }));
-  app.get('*', serveStatic({ root: WEB, path: 'index.html' }));
+  if (existsSync(web)) {
+    app.use('/assets/*', async (c, next) => {
+      await next();
+      // Vite puts a hash of the content in these names.
+      if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable');
+    });
+    app.use(serveStatic({ root: web }));
+    // The web app reads the address itself. A missing file must not look like a page, though.
+    const page = serveStatic({ root: web, path: 'index.html' });
+    app.get('*', (c, next) => (c.req.path.startsWith('/assets/') ? next() : page(c, next)));
+  } else console.warn('The web app is not built, so only the API is served.');
   app.notFound((c) => c.json(fail('There is nothing at this address.'), 404));
   return app;
 }

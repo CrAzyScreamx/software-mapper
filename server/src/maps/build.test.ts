@@ -107,7 +107,7 @@ test('a build ends with a whole map, whose connections come from the parser', as
   ]);
   expect(routes.usedBy.map((use) => use.name)).toEqual(['apps api src']);
   expect(routes.outside).toEqual(['express']);
-  expect(routes.files[1]?.snippet).toMatchObject({
+  expect(routes.files[0]?.snippet).toMatchObject({
     startLine: 6,
     code: expect.stringContaining('export function orderRoutes') as string,
   });
@@ -441,4 +441,39 @@ test('tests are sent in part, and only after the code when money is short', asyn
   expect(more).toEqual([]);
   expect(explained(call?.input ?? '')).toBe('tests');
   expect(call?.input.length).toBeLessThan(10_000);
+});
+
+test('the main file of a component comes first and its tests last', async () => {
+  const id = await newRepository();
+  const long = Array.from({ length: 50 }, (_, i) => `export const v${i} = ${i};`).join('\n');
+  const dir = await writeFiles({
+    // Used most, but only by its own component and by tests.
+    'pay/a-helper.ts': 'export function help() {}',
+    'pay/b-long.ts': `import { help } from './a-helper';\nexport function b() { help(); help(); help(); }\n${long}`,
+    'pay/c-main.ts': `import { help } from './a-helper';\nexport function pay() { help(); }`,
+    'pay/a.test.ts': `import { help } from './a-helper';\nhelp(); help(); help();\n${long}\n${long}`,
+    'web/page.ts': `import { pay } from '../pay/c-main';\npay();`,
+    'web/start.ts': `import './page';\n${long}`,
+  });
+  await run(id, dir, await fakeClaude(good));
+  const map = await readCodeMap(db, id);
+  const pay = map.components.find((component) => component.name === 'pay')?.id ?? '';
+  const order = ['pay/c-main.ts', 'pay/b-long.ts', 'pay/a-helper.ts', 'pay/a.test.ts'];
+  expect((await readComponent(db, id, pay)).files.map((file) => file.path)).toEqual(order);
+  expect(map.files.filter((file) => file.componentId === pay).map((file) => file.path)).toEqual(order);
+  // Nothing outside uses these, so the longest is first.
+  const web = map.files.filter((file) => file.componentId !== pay).map((file) => file.path);
+  expect(web).toEqual(['web/start.ts', 'web/page.ts']);
+});
+
+test('continuing never moves the percent back', async () => {
+  const id = await newRepository();
+  await db.update(builds).set({ percent: 60 }).where(eq(builds.repositoryId, id));
+  const refused = await fakeClaude(
+    `export default () => ({ result: { total_cost_usd: undefined, is_error: true, api_error_status: 401 } })`,
+  );
+  await expect(run(id, await writeSample('shop'), refused)).rejects.toThrow('did not accept');
+  expect((await buildOf(id))?.percent).toBe(60);
+  await run(id, await writeSample('shop'), await fakeClaude(good));
+  expect((await buildOf(id))?.percent).toBe(100);
 });

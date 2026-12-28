@@ -26,7 +26,9 @@ export const theme = createTheme({
   components: {
     MuiCssBaseline: {
       styleOverrides: {
-        html: { colorScheme: 'dark', fontSize: 'clamp(14px, .8vw, 21px)' },
+        // The space at the bottom keeps a focused control above the message bar on Settings.
+        html: { colorScheme: 'dark', fontSize: 'clamp(14px, .8vw, 21px)', scrollPaddingBottom: '4rem' },
+        'a, button, input, select, textarea, [tabindex]': { scrollMargin: '1rem' },
         '*': { scrollbarWidth: 'thin', scrollbarColor: `${color.edge} transparent` },
         ':focus-visible': focusRing,
         '@media (prefers-reduced-motion: reduce)': {

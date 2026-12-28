@@ -29,17 +29,20 @@ const Arrow = () => (
   </svg>
 );
 
-type Props = { repositories: Repository[]; onNote: (note: string) => void };
+type Props = { repositories: Repository[]; onNote: (note: string) => void; onCreated: () => void };
 
 /** Only a hash of the token is stored, so the command can be shown only right after its token is created. */
-export function AgentsSection({ repositories, onNote }: Props) {
+export function AgentsSection({ repositories, onNote, onCreated }: Props) {
   const [search] = useSearchParams();
   const [picked, setPicked] = useState(search.get('repository') ?? '');
   const [asking, setAsking] = useState(false);
-  const [command, setCommand] = useState('');
+  const [made, setMade] = useState({ repositoryId: '', command: '' });
   const [copied, setCopied] = useState(false);
   const { busy, error, run } = useAction();
   const repository = repositories.find(({ id }) => id === picked) ?? repositories[0];
+  // An answer that arrives after another repository was picked must not show there.
+  const command = made.repositoryId === repository?.id ? made.command : '';
+  const replaces = command !== '' || !!repository?.hasAgentToken;
   const intro = (
     <Note>An agent connects to one repository. Run this in the project where the agent works.</Note>
   );
@@ -51,11 +54,16 @@ export function AgentsSection({ repositories, onNote }: Props) {
     );
   const create = () => {
     run(async () => {
-      const made = await api.post<AgentCommand>(apiPath(repository.id, '/token'));
-      setCommand(made.command);
+      const answer = await api.post<AgentCommand>(apiPath(repository.id, '/token'));
+      setMade({ repositoryId: repository.id, command: answer.command });
+      onCreated();
       setCopied(false);
       setAsking(false);
-      onNote('Token created. Run the new command wherever an agent is connected.');
+      onNote(
+        replaces
+          ? 'Token replaced. Run the new command wherever an agent is connected.'
+          : 'Token created. Run the command where your agent works.',
+      );
     });
   };
   const copy = async () => {
@@ -81,7 +89,7 @@ export function AgentsSection({ repositories, onNote }: Props) {
           value={repository.id}
           onChange={(event) => {
             setPicked(event.target.value);
-            setCommand('');
+            setMade({ repositoryId: '', command: '' });
             setAsking(false);
           }}
           input={<InputBase />}
@@ -143,18 +151,20 @@ export function AgentsSection({ repositories, onNote }: Props) {
           )}
           <Button
             variant={command ? 'text' : 'outlined'}
+            disabled={busy}
             onClick={() => {
-              setAsking(true);
+              if (replaces) setAsking(true);
+              else create();
             }}
           >
-            {command ? 'Replace token' : 'Create command'}
+            {replaces ? 'Replace token' : 'Create command'}
           </Button>
         </Box>
       )}
       {asking && (
         <Ask
-          question={`Agents that already use a token for ${repository.name} stop working until you run the new command.`}
-          yes={command ? 'Replace token' : 'Create command'}
+          question={`Agents using the current token for ${repository.name} stop working until you run the new command.`}
+          yes="Replace token"
           busy={busy}
           onYes={create}
           onNo={() => {

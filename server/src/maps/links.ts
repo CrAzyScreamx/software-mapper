@@ -39,6 +39,40 @@ export async function readLinks(db: Pick<Db, 'select'>, repositoryId: string): P
   return [...links.values()].sort((a, b) => b.weight - a.weight);
 }
 
+type Listed = { id: string; path: string; lines: number };
+
+/**
+ * Orders files so that the main one of each component comes first: the one other components use most, or else the
+ * longest. Tests come last. Use inside the component doesn't count, because small helpers win that.
+ */
+export async function mainFirst(
+  db: Pick<Db, 'select'>,
+  repositoryId: string,
+): Promise<(a: Listed, b: Listed) => number> {
+  const source = alias(files, 'source');
+  const target = alias(files, 'target');
+  const rows = await db
+    .select({ id: target.id, path: source.path, weight: sql<number>`sum(${connections.weight})::int` })
+    .from(connections)
+    .innerJoin(source, eq(source.id, connections.fromFileId))
+    .innerJoin(target, eq(target.id, connections.toFileId))
+    .where(
+      and(
+        eq(connections.repositoryId, repositoryId),
+        eq(connections.certainty, 'certain'),
+        ne(source.componentId, target.componentId),
+      ),
+    )
+    .groupBy(target.id, source.path);
+  const used = new Map<string, number>();
+  for (const { id, path, weight } of rows) if (!isTest(path)) used.set(id, (used.get(id) ?? 0) + weight);
+  return (a, b) =>
+    Number(isTest(a.path)) - Number(isTest(b.path)) ||
+    (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0) ||
+    b.lines - a.lines ||
+    a.path.localeCompare(b.path);
+}
+
 /** Packages and services a component uses, the most used first. */
 export async function readOutside(db: Pick<Db, 'select'>, componentId: string): Promise<string[]> {
   const rows = await db

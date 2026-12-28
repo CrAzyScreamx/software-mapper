@@ -16,6 +16,9 @@ import { api } from '../lib/api.ts';
 import { color } from '../lib/palette.ts';
 import { apiPath, paths } from '../lib/paths.ts';
 
+/** After a stop, the parts already being explained are still finished. */
+const isEnding = ({ map }: Build) => map.components.some(({ state }) => state === 'explaining');
+
 export function BuildPage() {
   const { repositoryId, repository, reloadRepositories } = useRepository();
   const path = apiPath(repositoryId, '/build');
@@ -24,13 +27,23 @@ export function BuildPage() {
     error,
     reload,
     setData,
-  } = useApi<Build>(path, (now) => (isRunning(now) ? 2_000 : null));
+  } = useApi<Build>(path, (now) => (isRunning(now) || isEnding(now) ? 2_000 : null));
   const action = useAction();
   const state = build?.state;
   useEffect(() => {
     // The sidebar shows the same state, and Map appears there once the build is done.
     if (state) reloadRepositories();
   }, [state, reloadRepositories]);
+  // The server marks the build done a moment before the map can be opened.
+  const mapReady = !!repository?.mappedAt;
+  useEffect(() => {
+    if (state !== 'done' || mapReady) return;
+    const timer = setTimeout(reloadRepositories, 500);
+    return () => {
+      clearTimeout(timer);
+    };
+    // `repository` is a new object after every read, so this repeats until the map is there.
+  }, [state, mapReady, repository, reloadRepositories]);
 
   const name = repository?.name ?? 'Build';
   if (!build)
@@ -78,7 +91,7 @@ export function BuildPage() {
               Stop build
             </Button>
           ) : state === 'done' ? (
-            <Button variant="contained" component={Link} to={paths.map(repositoryId)}>
+            <Button variant="contained" component={Link} to={paths.map(repositoryId)} disabled={!mapReady}>
               Open map
             </Button>
           ) : (

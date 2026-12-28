@@ -69,7 +69,13 @@ async function build({ db, repositoryId, dir, commit, signal, claude = CLAUDE }:
     signal.throwIfAborted();
     await db
       .update(builds)
-      .set(values)
+      .set({
+        ...values,
+        // A continued build does the first steps again, which must not look like going back.
+        ...(values.percent === undefined
+          ? {}
+          : { percent: sql`greatest(${builds.percent}, ${values.percent}::int)` }),
+      })
       .where(and(eq(builds.id, row.id), ne(builds.state, 'stopped')));
   };
 

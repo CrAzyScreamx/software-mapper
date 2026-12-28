@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { testDb } from '../db/testing.ts';
 import { copyRepository } from './copy.ts';
-import { CLONE_TOKEN, connectFakeApp, startFakeGitHub } from './fake.ts';
+import { CLONE_TOKEN, connectFakeApp } from './fake.ts';
+import { startFakeGitHub } from './testing.ts';
 
 vi.mock('node:child_process', { spy: true });
 

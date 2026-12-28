@@ -79,7 +79,11 @@ export function ComponentInspector({ map, component, level, fileId }: Props) {
     data: detail,
     error,
     reload,
-  } = useApi<ComponentDetail>(apiPath(repositoryId, `/components/${encodeURIComponent(component.id)}`));
+  } = useApi<ComponentDetail>(
+    apiPath(repositoryId, `/components/${encodeURIComponent(component.id)}`),
+    undefined,
+    map.repository.mappedAt,
+  );
   const readMore = <Go to={paths.component(repositoryId, component.id)}>Read more</Go>;
   const waiting = error ? (
     <>

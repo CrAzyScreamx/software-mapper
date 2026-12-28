@@ -229,7 +229,7 @@ export function createFakeApi(scenario: Scenario = 'normal') {
     status: Repository['status'],
     mappedAt: string | null,
     error: string | null = null,
-  ): Repository => ({ id, name: id, status, mappedAt, error });
+  ): Repository => ({ id, name: id, status, mappedAt, error, hasAgentToken: id === 'pricing' });
   let stores =
     scenario === 'empty'
       ? []
@@ -294,10 +294,12 @@ export function createFakeApi(scenario: Scenario = 'normal') {
     }
     if (rest === 'map') return ok({ ...map, repository: store.repository });
     if (rest === 'lookups') return ok(store.lookups);
-    if (rest === 'token')
+    if (rest === 'token') {
+      store.repository = { ...store.repository, hasAgentToken: true };
       return ok({
         command: `claude mcp add --transport http software-mapper https://mapper.example.com/mcp/${store.repository.id} --header "Authorization: Bearer example-token-${Math.random().toString(36).slice(2, 10)}"`,
       });
+    }
     if (rest === 'search') {
       const words = (query.get('q') ?? '')
         .toLowerCase()

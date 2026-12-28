@@ -21,6 +21,7 @@ export function toRepository(row: typeof repositories.$inferSelect): Repository 
     status: row.status,
     mappedAt: row.mappedAt?.toISOString() ?? null,
     error: row.error,
+    hasAgentToken: row.agentTokenHash !== null,
   };
 }
 

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Link as RouterLink, Navigate, useSearchParams } from 'react-router-dom';
 import type { CodeMap, Repository } from 'shared/api';
 import { PageHeader } from '../components/PageHeader.tsx';
-import { LoadFailed, Loading, PageState } from '../components/PageState.tsx';
+import { LoadFailed, Loading, PageState, RepositoryNotFound } from '../components/PageState.tsx';
 import { Segments } from '../components/Segments.tsx';
 import { StatusLine } from '../components/StatusLine.tsx';
 import { AskBox } from '../features/map/AskBox.tsx';
@@ -22,7 +22,7 @@ import { sure } from '../lib/sure.ts';
 const levels: Record<Level, string> = { systems: 'Systems', components: 'Components', files: 'Files' };
 const news: Partial<Record<Repository['status'], string>> = {
   building: 'This map is being updated.',
-  stale: 'The code changed since this map was made.',
+  stale: 'The code changed. This map is being updated.',
   stopped: 'The last update stopped before it was finished.',
   failed: 'The last update failed.',
 };
@@ -35,16 +35,11 @@ export function MapPage() {
     error,
     reload,
   } = useApi<CodeMap>(
-    repository?.mappedAt
-      ? `${apiPath(repositoryId, '/map')}?made=${encodeURIComponent(repository.mappedAt)}`
-      : null,
+    repository?.mappedAt ? apiPath(repositoryId, '/map') : null,
+    undefined,
+    repository?.mappedAt,
   );
-  if (!repository)
-    return (
-      <PageState title="Repository not found">
-        It may have been deleted. Choose another one on the left.
-      </PageState>
-    );
+  if (!repository) return <RepositoryNotFound />;
   if (!repository.mappedAt) return <Navigate replace to={paths.build(repositoryId)} />;
   if (map && map.components.length > 0)
     return <MapView key={repositoryId} map={map} repository={repository} />;

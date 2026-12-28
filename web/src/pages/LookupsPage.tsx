@@ -4,7 +4,7 @@ import ButtonBase from '@mui/material/ButtonBase';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { CodeMap, Lookup } from 'shared/api';
 import { PageHeader } from '../components/PageHeader.tsx';
-import { LoadFailed, Loading, PageState } from '../components/PageState.tsx';
+import { LoadFailed, Loading, PageState, RepositoryNotFound } from '../components/PageState.tsx';
 import { Segments } from '../components/Segments.tsx';
 import { Answer } from '../features/lookups/Answer.tsx';
 import { useApi } from '../hooks/useApi.ts';
@@ -24,6 +24,7 @@ export function LookupsPage() {
   const go = (next: { show?: string; lookup?: string }) => {
     setSearch({ show, ...next }, { replace: true });
   };
+  if (!repository) return <RepositoryNotFound />;
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
       <PageHeader title="Lookups">
@@ -53,8 +54,7 @@ export function LookupsPage() {
             </Button>
           }
         >
-          When a coding agent asks about {repository?.name ?? 'this repository'}, the question and the answer
-          it got appear here.
+          When a coding agent asks about {repository.name}, the question and the answer it got appear here.
         </PageState>
       )}
       {data && data.length > 0 && !selected && (

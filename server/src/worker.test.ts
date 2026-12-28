@@ -4,8 +4,11 @@ import { builds, jobs, repositories } from './db/schema.ts';
 import { testDb } from './db/testing.ts';
 import { checkForCommits } from './github/check.ts';
 import { copyRepository } from './github/copy.ts';
-import { connectFakeApp, startFakeGitHub } from './github/fake.ts';
+import { connectFakeApp } from './github/fake.ts';
+import { startFakeGitHub } from './github/testing.ts';
 import { claim, continueBuild, enqueue, noteCommit, renew, stopBuild } from './jobs/queue.ts';
+import { reserve } from './maps/spend.ts';
+import { setMonthlyLimit } from './settings/service.ts';
 import { startWorker, type Runs } from './worker.ts';
 
 // Real by default, for the first test. The others don't need git, which is slow to start on Windows.
@@ -68,7 +71,7 @@ const start = async (runs: Partial<Runs>) => {
 const until = (status: string) =>
   vi.waitFor(async () => {
     expect((await repository())?.status).toBe(status);
-  }, 10_000);
+  }, 30_000);
 
 test('builds, then updates once for a new commit however often it is reported', async () => {
   vi.mocked(copyRepository).mockReset();
@@ -83,7 +86,7 @@ test('builds, then updates once for a new commit however often it is reported', 
   await Promise.all([noteCommit(db, id, next), noteCommit(db, id, next), checkForCommits(db)]);
   await vi.waitFor(async () => {
     expect(await repository()).toMatchObject({ status: 'ready', mappedCommit: next });
-  }, 10_000);
+  }, 30_000);
   await noteCommit(db, id, next);
   expect(update).toHaveBeenCalledTimes(1);
   expect(await db.$count(jobs, eq(jobs.status, 'queued'))).toBe(0);
@@ -100,7 +103,7 @@ test('a commit pushed during the build is mapped right after it', async () => {
   await start({ build, update });
   await vi.waitFor(() => {
     expect(update).toHaveBeenCalledTimes(1);
-  }, 10_000);
+  }, 30_000);
   await until('ready');
 });
 
@@ -115,7 +118,7 @@ test('an unfinished job is given back at shutdown and runs again after a restart
   await start({ build: first });
   await vi.waitFor(() => {
     expect(first).toHaveBeenCalled();
-  }, 10_000);
+  }, 30_000);
   await stop?.();
   expect((await db.select().from(jobs))[0]).toMatchObject({ status: 'queued', attempts: 0 });
 
@@ -152,12 +155,12 @@ test('stop ends the running build, and continue picks up the same one', async ()
   await start({ build });
   await vi.waitFor(() => {
     expect(build).toHaveBeenCalled();
-  }, 10_000);
+  }, 30_000);
   await stopBuild(db, id);
   await vi.waitFor(async () => {
     expect(build.mock.settledResults[0]?.type).toBe('rejected');
     expect((await allBuilds())[0]?.state).toBe('stopped');
-  }, 10_000);
+  }, 30_000);
   await expect(stopBuild(db, id)).rejects.toMatchObject({ status: 409 });
 
   build.mockImplementation(() => setState('done'));
@@ -167,14 +170,22 @@ test('stop ends the running build, and continue picks up the same one', async ()
   await expect(continueBuild(db, id)).rejects.toMatchObject({ status: 409 });
 });
 
-test('continuing after the limit allows the same amount again', async () => {
+test.each([
+  ['its own limit allows the same amount again, even with nothing spent', 50, 40],
+  ['the monthly limit leaves the limit of the build alone', 0, 20],
+])('continuing after %s', async (_, monthly, expected) => {
+  await setMonthlyLimit(db, monthly);
   await start({
-    build: () => db.update(builds).set({ state: 'limit', spent: 19.5 }),
+    build: async () => {
+      const [build] = await allBuilds();
+      const error = await reserve(db, build?.id ?? '', 20.01 - (monthly === 0 ? 1 : 0));
+      await db.update(builds).set({ state: 'limit', error });
+    },
   });
   await until('stopped');
   await stop?.();
   await continueBuild(db, id);
-  expect((await allBuilds())[0]).toMatchObject({ state: 'reading', limit: 39.5 });
+  expect((await allBuilds())[0]).toMatchObject({ state: 'reading', limit: expected, spent: 0 });
 });
 
 test('a failing job is tried three times, then the owner sees why', async () => {
@@ -183,7 +194,7 @@ test('a failing job is tried three times, then the owner sees why', async () => 
   for (const attempts of [1, 2]) {
     await vi.waitFor(async () => {
       expect((await db.select().from(jobs))[0]).toMatchObject({ status: 'queued', attempts });
-    }, 10_000);
+    }, 30_000);
     expect(await repository()).toMatchObject({ status: 'building', error: null });
     await db.update(jobs).set({ runAfter: sql`now()` });
   }

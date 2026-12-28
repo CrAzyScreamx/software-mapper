@@ -7,8 +7,9 @@ import { Sidebar } from '../components/Sidebar.tsx';
 import { useApi } from '../hooks/useApi.ts';
 import type { ShellContext } from '../hooks/useShell.ts';
 
+// An update keeps the status 'stale' until it ends.
 const nextRead = (repositories: Repository[]) =>
-  repositories.some(({ status }) => status === 'building') ? 5_000 : 60_000;
+  repositories.some(({ status }) => status === 'building' || status === 'stale') ? 3_000 : 15_000;
 
 export function Shell() {
   const { data: repositories, error, reload } = useApi<Repository[]>('/repositories', nextRead);

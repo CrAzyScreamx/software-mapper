@@ -34,7 +34,7 @@ export function SettingsPage() {
       {data ? (
         <Box ref={scrollToHash} sx={{ maxWidth: '66rem', p: '0 1.4rem 3rem' }}>
           <ClaudeSection settings={data} onChange={change} />
-          <AgentsSection repositories={repositories} onNote={setNote} />
+          <AgentsSection repositories={repositories} onNote={setNote} onCreated={reloadRepositories} />
           <SpendingSection settings={data} onChange={change} />
           <GitHubSection
             github={data.github}

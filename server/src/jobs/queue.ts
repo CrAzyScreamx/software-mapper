@@ -100,9 +100,10 @@ export async function continueBuild(db: Db, repositoryId: string): Promise<void>
         state: 'reading',
         error: null,
         finishedAt: null,
-        // Reaching the limit used it up, so continuing allows the same amount again.
-        ...(build.state === 'limit'
-          ? { limit: sql`greatest(${builds.limit}, ${builds.spent} + ${repository.buildLimit})` }
+        // Continuing allows the same amount again. Not after the monthly limit or Claude's own: more room in this
+        // build doesn't help there, and would add up with each try. The words come from reserve() in maps/spend.ts.
+        ...(build.state === 'limit' && build.error?.endsWith('for this build.')
+          ? { limit: sql`${builds.limit} + ${repository.buildLimit}` }
           : {}),
       })
       .where(eq(builds.id, build.id));

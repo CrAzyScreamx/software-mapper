@@ -1,3 +1,5 @@
+// First, before any schema is made.
+import './lib/noEval.ts';
 import '@fontsource-variable/public-sans/wght.css';
 import '@fontsource/spline-sans-mono/400.css';
 import CssBaseline from '@mui/material/CssBaseline';

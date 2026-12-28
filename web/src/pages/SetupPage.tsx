@@ -2,18 +2,17 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Button from '@mui/material/Button';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import type { SetupForm } from 'shared/api';
 import { z } from 'zod';
 import { Field } from '../components/Field.tsx';
 import { Welcome } from '../features/welcome/Welcome.tsx';
 import { useAction } from '../hooks/useAction.ts';
 import { api } from '../lib/api.ts';
 
-type GitHubForm = { postUrl: string; manifest: string; state: string };
-
 const schema = z.object({ code: z.string().trim().min(1, 'Enter the code first.') });
 
 export function SetupPage() {
-  const [github, setGithub] = useState<GitHubForm | null>(null);
+  const [github, setGithub] = useState<SetupForm | null>(null);
   const { busy, error, run } = useAction();
   const { register, handleSubmit, formState } = useForm({
     resolver: zodResolver(schema),
@@ -21,7 +20,7 @@ export function SetupPage() {
   });
   const check = handleSubmit((values) => {
     run(async () => {
-      setGithub(await api.post<GitHubForm>('/setup', values));
+      setGithub(await api.post<SetupForm>('/setup', values));
     });
   });
 

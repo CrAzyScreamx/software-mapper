@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { writeFiles } from '../facts/samples/write.ts';
+import { writeFiles, writeSample } from '../facts/samples/write.ts';
 import { estimateBuild, guessCost } from './estimate.ts';
 
 const code = Array.from({ length: 1000 }, (_, i) => `export const value${i} = compute(${i});`).join('\n');
@@ -19,6 +19,14 @@ test('the estimate grows with the code, and little with its tests', async () => 
     { path: 'src', lines: 6000 },
   ]);
 });
+
+test.each(['shop', 'booking'] as const)(
+  'the list shows about the same price as the estimate for %s',
+  async (sample) => {
+    const { lines, cost } = await estimateBuild(await writeSample(sample));
+    expect(Math.abs(guessCost(lines) - cost)).toBeLessThanOrEqual(0.03);
+  },
+);
 
 test('a repository without code costs nothing', async () => {
   expect((await estimateBuild(await writeFiles({ 'README.md': '# Hi' }))).cost).toBe(0);

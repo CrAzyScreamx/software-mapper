@@ -7,7 +7,9 @@ import { printSetupCode } from './auth/setup.ts';
 import { githubApp, jobs, owner, repositories, sessions, settings, setup } from './db/schema.ts';
 import { testDb } from './db/testing.ts';
 import { env } from './env.ts';
-import { connectFakeApp, OWNER, startFakeGitHub, WEBHOOK_SECRET } from './github/fake.ts';
+import { writeFiles } from './facts/samples/write.ts';
+import { connectFakeApp, OWNER, WEBHOOK_SECRET } from './github/fake.ts';
+import { startFakeGitHub } from './github/testing.ts';
 import { addSpending, getClaudeAccess } from './settings/service.ts';
 
 // These belong to other parts and have their own tests.
@@ -195,7 +197,7 @@ test('settings keep keys encrypted and show only the ending', async () => {
 test('lists, estimates, maps once and deletes a repository', async () => {
   await asOwner();
   expect(await json(call('GET', '/api/repositories/available'))).toEqual([
-    { githubId: 1, name: 'ada/shop', lines: 100, cost: 1 },
+    { githubId: 1, name: 'ada/shop', lines: 1, cost: 0.01 },
   ]);
   expect(await json(call('GET', '/api/repositories/available/1/estimate'))).toMatchObject({
     githubId: 1,
@@ -279,8 +281,51 @@ test('a push counts only with the right signature over the exact bytes', async (
   expect((await send(push('refs/heads/side'), signed(push('refs/heads/side')))).status).toBe(204);
   expect(await db.$count(jobs)).toBe(0);
 
+  const huge = push(`refs/heads/${'x'.repeat(2 * 1024 * 1024)}`);
+  expect((await send(huge, signed(huge))).status).toBe(413);
+
   expect((await send(main, signed(main))).status).toBe(204);
   expect((await send(main, signed(main))).status).toBe(204);
   expect(await db.select({ kind: jobs.kind }).from(jobs)).toEqual([{ kind: 'update' }]);
   expect((await db.select().from(repositories))[0]?.status).toBe('stale');
+});
+
+test('wrong setup codes have to wait longer each time, and a right one starts again', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const guess = async (code = 'WRONG') => (await call('POST', '/api/setup', { code })).status;
+    for (let i = 0; i < 5; i++) expect(await guess()).toBe(403);
+    const code = await setupCode();
+    // Even the right one waits, or guessing would go on unseen.
+    expect(await guess(code)).toBe(429);
+    vi.advanceTimersByTime(2000);
+    expect(await guess()).toBe(403);
+    vi.advanceTimersByTime(2000);
+    expect(await guess()).toBe(429);
+    vi.advanceTimersByTime(2000);
+    expect(await guess(code)).toBe(200);
+    expect(await guess()).toBe(403);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('serves the web app for its own addresses, under a strict policy', async () => {
+  const web = await writeFiles({ 'index.html': '<div id="root">', 'assets/app-1a2b.js': 'start()' });
+  const withWeb = createApp(db, web);
+  const get = (path: string) => withWeb.request(`${env.PUBLIC_URL}${path}`);
+  for (const path of ['/', '/index.html', '/repositories/1/map', '/?error=x']) {
+    const page = await get(path);
+    expect([page.status, await page.text()]).toEqual([200, '<div id="root">']);
+    expect(page.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; " +
+        `img-src 'self'; font-src 'self' data:; form-action 'self' ${env.GITHUB_URL}; frame-ancestors 'none'; base-uri 'none'`,
+    );
+  }
+  const script = await get('/assets/app-1a2b.js');
+  expect(await script.text()).toBe('start()');
+  expect(script.headers.get('cache-control')).toContain('immutable');
+  expect((await get('/assets/old.js')).status).toBe(404);
+  expect((await get('/api/nothing')).status).toBe(401);
+  expect((await get('/..%2f..%2fpackage.json')).headers.get('content-type')).not.toContain('json');
 });

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { Session } from 'shared/api';
-import { Hono } from 'hono';
+import { getConnInfo } from '@hono/node-server/conninfo';
+import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
@@ -16,6 +17,11 @@ import { finishSetup, startSetup } from './setup.ts';
 
 const STATE_COOKIE = 'mapper_state';
 const STATE_SECONDS = 600;
+
+/** Behind a proxy everyone has the proxy's address. A header with the real one could be made up, so it isn't used. */
+const addressOf = (c: Context): string =>
+  // Tests call the app without a connection.
+  c.env === undefined || !('incoming' in (c.env as object)) ? '' : (getConnInfo(c).remote.address ?? '');
 
 /** For addresses GitHub sends the browser to: a page can show the error, a block of JSON can't. */
 function errorPage(error: unknown): string {
@@ -56,7 +62,7 @@ export const authRoutes = (db: Db) =>
       return c.json(session);
     })
     .post('/setup', validate('json', z.object({ code: z.string().max(100) })), async (c) =>
-      c.json(await startSetup(db, c.req.valid('json').code)),
+      c.json(await startSetup(db, c.req.valid('json').code, addressOf(c))),
     )
     .get(
       '/github/created',

@@ -55,7 +55,9 @@ export async function estimateBuild(dir: string): Promise<Pick<Estimate, 'lines'
 
 /** For the list of repositories, where only the size is known. */
 export function guessCost(lines: number): number {
-  const files = Math.ceil(lines / 120);
+  if (lines <= 0) return 0;
+  // Tiny repositories have many short files, and it is parts that cost money there, not lines.
+  const files = Math.max(20, Math.ceil(lines / 120));
   const units = files <= 60 ? files : Math.min(200, Math.max(20, files / 5));
   return price(
     { units, files, characters: lines * CHARACTERS_PER_LINE },

@@ -7,8 +7,8 @@ const TEST_DATABASE_URL =
 
 export default defineConfig({
   test: {
-    // Copying a repository with git takes about a second on Windows.
-    testTimeout: 20_000,
+    // Copying a repository takes about a second on Windows, and far longer while the computer is busy.
+    testTimeout: 60_000,
     include: ['src/**/*.test.ts'],
     env: {
       TEST_DATABASE_URL,

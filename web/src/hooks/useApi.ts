@@ -3,8 +3,11 @@ import { api, messageOf } from '../lib/api.ts';
 
 type Answer<T> = { path: string | null; data?: T | undefined; error?: string | undefined };
 
-/** Reads one address. `poll` gives the wait before the next read, or null to stop reading. */
-export function useApi<T>(path: string | null, poll?: (data: T) => number | null) {
+/**
+ * Reads one address. `poll` gives the wait before the next read, or null to stop reading.
+ * When `version` changes it reads again, and shows the old answer until the new one is there.
+ */
+export function useApi<T>(path: string | null, poll?: (data: T) => number | null, version?: string | null) {
   const [answer, setAnswer] = useState<Answer<T>>({ path: null });
   const [round, setRound] = useState(0);
   const reload = useCallback(() => {
@@ -36,7 +39,7 @@ export function useApi<T>(path: string | null, poll?: (data: T) => number | null
     return () => {
       abort.abort();
     };
-  }, [path, round]);
+  }, [path, round, version]);
 
   const current: Answer<T> = answer.path === path ? answer : { path };
   const wait = poll && current.data !== undefined ? poll(current.data) : null;

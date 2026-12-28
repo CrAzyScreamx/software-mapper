@@ -5,7 +5,7 @@ import type { Db } from '../db/client.ts';
 import { components, connections, files, repositories, symbols, systems } from '../db/schema.ts';
 import { newestBuild } from '../jobs/queue.ts';
 import { toRepository } from '../repositories/service.ts';
-import { readLinks, readOutside } from './links.ts';
+import { mainFirst, readLinks, readOutside } from './links.ts';
 
 const SNIPPET_LINES = 40;
 
@@ -30,16 +30,17 @@ export async function readMap(db: Db, repositoryId: string): Promise<Omit<CodeMa
         .where(eq(components.repositoryId, repositoryId))
         .orderBy(asc(components.position)),
       links: await readLinks(tx, repositoryId),
-      files: await tx
-        .select({
-          id: files.id,
-          componentId: sql<string>`${files.componentId}`,
-          path: files.path,
-          lines: files.lines,
-        })
-        .from(files)
-        .where(and(eq(files.repositoryId, repositoryId), isNotNull(files.componentId)))
-        .orderBy(asc(files.path)),
+      files: (
+        await tx
+          .select({
+            id: files.id,
+            componentId: sql<string>`${files.componentId}`,
+            path: files.path,
+            lines: files.lines,
+          })
+          .from(files)
+          .where(and(eq(files.repositoryId, repositoryId), isNotNull(files.componentId)))
+      ).sort(await mainFirst(tx, repositoryId)),
     }),
     { isolationLevel: 'repeatable read', accessMode: 'read only' },
   );
@@ -106,11 +107,9 @@ export async function readComponent(
   const links = await readLinks(db, repositoryId);
   const named = (ids: string[]): { id: string; name: string }[] =>
     ids.flatMap((id) => ({ id, name: names.get(id) ?? '' }));
-  const own = await db
-    .select()
-    .from(files)
-    .where(eq(files.componentId, componentId))
-    .orderBy(asc(files.path));
+  const own = (await db.select().from(files).where(eq(files.componentId, componentId))).sort(
+    await mainFirst(db, repositoryId),
+  );
   const starts = await mainSymbols(
     db,
     own.map((file) => file.id),

@@ -33,8 +33,8 @@ export function ConfirmBuild({ estimate, claude }: Props) {
   const { register, handleSubmit, control, formState } = useForm({
     resolver: zodResolver(schema),
     mode: 'onChange',
-    // Twice the estimate leaves room for a wrong guess.
-    defaultValues: { limit: Math.max(1, Math.ceil(estimate.cost * 2)).toFixed(2) },
+    // A little above the estimate, in whole dollars.
+    defaultValues: { limit: Math.ceil(estimate.cost + 0.25).toFixed(2) },
   });
   const limit = Number(useWatch({ control, name: 'limit' }));
   const low = limit > 0 && limit < estimate.cost;

@@ -47,3 +47,9 @@ export const LoadFailed = ({
     </PageState>
   </Box>
 );
+
+export const RepositoryNotFound = () => (
+  <PageState title="Repository not found">
+    It may have been deleted. Choose another one on the left.
+  </PageState>
+);

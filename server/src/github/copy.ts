@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../db/client.ts';
 import { env } from '../env.ts';
-import { installationToken, readRepository, type GitHubRepository } from './app.ts';
+import { codeToken, readRepository, type GitHubRepository } from './app.ts';
 
 const COPIES = resolve(env.DATA_DIR, 'copies');
 const TIMEOUT_MS = 15 * 60_000;
@@ -32,7 +33,7 @@ export async function copyRepository<Result>(
   signal: AbortSignal,
   use: (copy: Copy) => Promise<Result>,
 ): Promise<Result> {
-  const token = await installationToken(db, known.installationId, known.githubId);
+  const token = await codeToken(db, known);
   const repository = await readRepository(token, known);
   await mkdir(COPIES, { recursive: true });
   const dir = await mkdtemp(join(COPIES, 'copy-'));
@@ -44,7 +45,7 @@ export async function copyRepository<Result>(
       signal,
     );
     const commit = await git(['-C', dir, 'rev-parse', 'HEAD'], null, signal).catch(() => {
-      throw new Error('This repository has no code yet.');
+      throw new HTTPException(409, { message: 'This repository has no code yet.' });
     });
     await rm(join(dir, '.git'), { recursive: true, force: true });
     return await use({ dir, commit: commit.trim(), repository });
@@ -119,6 +120,6 @@ async function git(args: string[], token: string | null, signal: AbortSignal): P
   });
   signal.throwIfAborted();
   // Git's own message is left out: it can repeat what the server sent.
-  if (code !== 0) throw new Error('The code could not be copied from GitHub.');
+  if (code !== 0) throw new HTTPException(502, { message: 'The code could not be copied from GitHub.' });
   return output;
 }

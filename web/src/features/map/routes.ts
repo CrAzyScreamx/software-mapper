@@ -1,4 +1,5 @@
 import type { Link } from 'shared/api';
+import { sure } from '../../lib/sure.ts';
 import type { Box, Layout } from './layout.ts';
 
 export type Point = [x: number, y: number];
@@ -62,8 +63,9 @@ export function routeLinks(
   const add = <T>(groups: Map<string, { item: T; order: number }[]>, key: string, item: T, order: number) =>
     groups.set(key, [...(groups.get(key) ?? []), { item, order }]);
 
-  const port = (box: Box, side: Side) => `${box.id}|${side}`;
   const channel = (box: Box, side: Side) => String(side === 'right' ? box.col + 1 : box.col);
+  // The two boxes that face each other across a gap share its heights, so no line there covers another.
+  const port = (box: Box, side: Side) => `${channel(box, side)}|${box.row}`;
   const name = (p: Plan, end: 'from' | 'to') => `${p.link.from}|${p.link.to}|${end}`;
   const far = (p: Plan) => channel(p.from, p.out) !== channel(p.to, p.in);
 
@@ -73,8 +75,8 @@ export function routeLinks(
       continue;
     }
     add(ports, port(p.from, p.out), name(p, 'from'), middle(p.to));
-    add(ports, port(p.to, p.in), name(p, 'to'), middle(p.from));
     if (p.straight) continue;
+    add(ports, port(p.to, p.in), name(p, 'to'), middle(p.from));
     add(vertical, channel(p.from, p.out), name(p, 'from'), middle(p.to));
     if (!far(p)) continue;
     add(vertical, channel(p.to, p.in), name(p, 'to'), middle(p.from));
@@ -106,18 +108,14 @@ export function routeLinks(
     const startX = edge(from, p.out);
     const endX = edge(to, p.in);
     const startY = middle(from) + portAt(port(from, p.out), name(p, 'from'));
-    if (p.straight) {
-      // One height for both ends: the one from the busier side, where lines have to be told apart.
-      const busier = (ports.get(port(to, p.in))?.length ?? 0) > (ports.get(port(from, p.out))?.length ?? 0);
-      const y = busier ? middle(to) + portAt(port(to, p.in), name(p, 'to')) : startY;
+    if (p.straight)
       return {
         link,
         points: [
-          [startX, y],
-          [endX, y],
+          [startX, startY],
+          [endX, startY],
         ],
       };
-    }
     const endY = middle(to) + portAt(port(to, p.in), name(p, 'to'));
     const firstX = lane(from, p.out) + verticalAt(channel(from, p.out), name(p, 'from'));
     if (!far(p))
@@ -148,3 +146,20 @@ export function routeLinks(
 
 export const toPath = (points: Point[]) =>
   `M${points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}`;
+
+/** Where a line's number goes: in the middle of the gap it ends in, where no box is and each line has its own height. */
+export function labelAt({ points }: Route, gutter: number) {
+  const [a, b] = [sure(points.at(-2)), sure(points.at(-1))];
+  if (points.length > 2)
+    return {
+      left: b[0] + (Math.sign(a[0] - b[0]) * gutter) / 2,
+      top: b[1],
+      transform: 'translate(-50%, -50%)',
+    };
+  // Above a line that runs straight across, or beside one that runs straight up or down.
+  return {
+    left: (a[0] + b[0]) / 2,
+    top: (a[1] + b[1]) / 2,
+    transform: a[0] === b[0] ? 'translate(60%, -50%)' : 'translate(-50%, -115%)',
+  };
+}

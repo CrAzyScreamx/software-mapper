@@ -4,6 +4,7 @@ import type { Db } from './db/client.ts';
 import { repositories } from './db/schema.ts';
 import { copyRepository } from './github/copy.ts';
 import {
+  beginJob,
   claim,
   fail,
   finish,
@@ -79,7 +80,7 @@ async function runJob(db: Db, runs: Runs, job: Job, shutdown: AbortSignal, pollM
   }, pollMs);
 
   try {
-    const [repository] = await db.select().from(repositories).where(eq(repositories.id, job.repositoryId));
+    const repository = await beginJob(db, job);
     if (repository === undefined) return;
     const signal = AbortSignal.any([shutdown, lost.signal]);
     await copyRepository(db, repository, signal, async ({ dir, commit, repository: current }) => {

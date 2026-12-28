@@ -1,6 +1,7 @@
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { CodeMap, Lookup } from 'shared/api';
 import { PageHeader } from '../components/PageHeader.tsx';
@@ -8,7 +9,7 @@ import { LoadFailed, Loading, PageState, RepositoryNotFound } from '../component
 import { Segments } from '../components/Segments.tsx';
 import { Answer } from '../features/lookups/Answer.tsx';
 import { useApi } from '../hooks/useApi.ts';
-import { useRepository } from '../hooks/useShell.ts';
+import { useRepository, versionOf } from '../hooks/useShell.ts';
 import { ago } from '../lib/format.ts';
 import { color } from '../lib/palette.ts';
 import { apiPath } from '../lib/paths.ts';
@@ -16,11 +17,15 @@ import { apiPath } from '../lib/paths.ts';
 export function LookupsPage() {
   const { repositoryId, repository } = useRepository();
   const { data, error, reload } = useApi<Lookup[]>(apiPath(repositoryId, '/lookups'), () => 30_000);
-  const { data: map } = useApi<CodeMap>(apiPath(repositoryId, '/map'));
+  const { data: map } = useApi<CodeMap>(apiPath(repositoryId, '/map'), undefined, versionOf(repository));
   const [search, setSearch] = useSearchParams();
   const show = search.get('show') === 'unanswered' ? 'unanswered' : 'all';
   const listed = data?.filter(({ answer }) => show === 'all' || !answer) ?? [];
-  const selected = listed.find(({ id }) => id === search.get('lookup')) ?? listed[0];
+  // New lookups arrive above the one being read, which stays open.
+  const [shown, setShown] = useState('');
+  const wanted = search.get('lookup') ?? shown;
+  const selected = listed.find(({ id }) => id === wanted) ?? listed[0];
+  if (selected && selected.id !== shown) setShown(selected.id);
   const go = (next: { show?: string; lookup?: string }) => {
     setSearch({ show, ...next }, { replace: true });
   };

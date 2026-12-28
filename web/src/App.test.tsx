@@ -1,44 +1,8 @@
-import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test } from 'vitest';
 import { App } from './App.tsx';
-import { createFakeApi, type Scenario } from './fake/api.ts';
-import { routes } from './routes.tsx';
-import { theme } from './theme.ts';
+import { calls, click, open, serve, type } from './fake/testApp.tsx';
 import { sure } from './lib/sure.ts';
-
-const calls = vi.fn<(call: string) => void>();
-
-function serve(scenario: Scenario) {
-  const answer = createFakeApi(scenario);
-  vi.stubGlobal('fetch', (address: string, init: { method?: string; body?: string } = {}) => {
-    const method = init.method ?? 'GET';
-    if (method !== 'GET') calls(`${method} ${address} ${init.body ?? ''}`.trim());
-    const { status, body } = answer(
-      method,
-      address,
-      init.body ? (JSON.parse(init.body) as Record<string, unknown>) : {},
-    );
-    return Promise.resolve(new Response(body === undefined ? null : JSON.stringify(body), { status }));
-  });
-}
-
-function open(path: string, scenario: Scenario = 'normal') {
-  serve(scenario);
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
-  render(
-    <ThemeProvider theme={theme}>
-      <RouterProvider router={router} />
-    </ThemeProvider>,
-  );
-  return router;
-}
-
-const click = async (role: string, name: string | RegExp) =>
-  fireEvent.click(await screen.findByRole(role, { name }));
-const type = (label: string, value: string) =>
-  fireEvent.input(screen.getByLabelText(label), { target: { value } });
 
 beforeEach(() => calls.mockClear());
 afterEach(() => {
@@ -125,7 +89,7 @@ test('an edit is saved, guards against leaving, and can be given back to Claude'
   await click('button', 'Save');
   await screen.findByText('Edited by you');
   expect(calls).toHaveBeenLastCalledWith(
-    'PUT /api/repositories/market/components/payments/explanation {"text":"My text."}',
+    'PUT /api/repositories/market/components/payments/explanation {"text":"My text.","version":"v1"}',
   );
   await click('button', 'Use Claude’s text');
   await screen.findByText('Written by Claude');

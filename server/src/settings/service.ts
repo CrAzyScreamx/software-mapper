@@ -1,9 +1,9 @@
 import type { ClaudeAccess, Settings } from 'shared/api';
-import { eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import { decrypt, encrypt } from '../db/encryption.ts';
 import type { Db } from '../db/client.ts';
-import { settings, spending } from '../db/schema.ts';
+import { builds, settings, spending } from '../db/schema.ts';
 
 const TOKEN_LIFE_DAYS = 365;
 const COLUMN = { apiKey: 'apiKeyEncrypted', subscription: 'subscriptionTokenEncrypted' } as const;
@@ -81,6 +81,18 @@ export async function addSpending(db: Connection, amount: number): Promise<void>
     .onConflictDoUpdate({ target: spending.month, set: { spent: sql`${spending.spent} + excluded.spent` } });
 }
 
+/** As the newest build saw it. After a week it says nothing any more. */
+async function readWeeklyUse(db: Connection): Promise<number | null> {
+  const seen = sql`coalesce(${builds.finishedAt}, now())`;
+  const [build] = await db
+    .select({ weeklyUse: builds.weeklyUse })
+    .from(builds)
+    .where(and(isNotNull(builds.weeklyUse), sql`${seen} > now() - interval '7 days'`))
+    .orderBy(desc(seen))
+    .limit(1);
+  return build?.weeklyUse ?? null;
+}
+
 export async function getSettings(db: Connection, github: Settings['github']): Promise<Settings> {
   const row = await readSettings(db);
   return {
@@ -88,6 +100,7 @@ export async function getSettings(db: Connection, github: Settings['github']): P
       active: row.claudeAccess,
       apiKeyEnding: row.apiKeyEnding,
       subscriptionUntil: row.subscriptionUntil?.toISOString() ?? null,
+      weeklyUse: row.claudeAccess === 'subscription' ? await readWeeklyUse(db) : null,
     },
     spending: await getMonth(db),
     github,

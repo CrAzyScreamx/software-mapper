@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { hideSecrets } from './secrets.ts';
+import { hideSecrets, holdsKey } from './secrets.ts';
 
+/** Without `code`, the file could not be read. It stays on the map, so the owner can see that it is missing. */
 export type SourceText = { path: string; lines: number; hash: string; code: string };
+/** Told before each file, or null for work on all of them. Files in `skip` took too long the last time. */
+export type Steps = { skip: ReadonlySet<string>; at: (path: string | null) => void };
+export const NO_STEPS: Steps = { skip: new Set(), at: () => undefined };
 
 const MAX_BYTES = 500_000;
+/** Paths are indexed, and Postgres refuses very long values there. */
+const LONGEST_PATH = 1000;
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx|py)$/;
 const SKIPPED_FOLDERS = new Set(
   'node_modules bower_components vendor third_party dist venv site-packages __pycache__ __snapshots__ __generated__ generated'.split(
@@ -24,20 +30,27 @@ export const isSecretFile = (name: string): boolean => SECRET_NAME.test(name);
 
 /**
  * Every file path below `dir`, sorted, without skipped folders. Links are left out:
- * a repository could point one at a file on this server.
+ * a repository could point one at a file on this server. So are names that hold a key.
  */
-export async function listPaths(dir: string): Promise<string[]> {
-  const found: string[] = [];
+export async function listPaths(dir: string, { at }: Steps = NO_STEPS): Promise<string[]> {
+  // A set, because names that aren't UTF-8 can become the same text.
+  const found = new Set<string>();
   const walk = async (folder: string): Promise<void> => {
-    for (const entry of await readdir(join(dir, folder), { withFileTypes: true })) {
+    at(null);
+    const entries = await readdir(join(dir, folder), { withFileTypes: true }).catch((error: unknown) => {
+      if (folder === '') throw error;
+      return [];
+    });
+    for (const entry of entries) {
       const path = folder ? `${folder}/${entry.name}` : entry.name;
+      if (path.length > LONGEST_PATH || holdsKey(entry.name)) continue;
       if (entry.isDirectory()) {
         if (!SKIPPED_FOLDERS.has(entry.name) && !entry.name.startsWith('.')) await walk(path);
-      } else if (entry.isFile() && !isSecretFile(entry.name)) found.push(path);
+      } else if (entry.isFile() && !isSecretFile(entry.name)) found.add(path);
     }
   };
   await walk('');
-  return found.sort();
+  return [...found].sort();
 }
 
 /** Reads one file with its secrets hidden. The only way file text enters the app. */
@@ -52,21 +65,35 @@ export async function readClean(dir: string, path: string): Promise<string | nul
 const isMinified = (text: string): boolean =>
   text.length > 5000 && text.length / text.split('\n').length > 300;
 
+const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+
 /** The code files a map is made from. */
-export async function readSources(dir: string, paths: string[], signal?: AbortSignal): Promise<SourceText[]> {
+export async function readSources(
+  dir: string,
+  paths: string[],
+  { skip, at }: Steps = NO_STEPS,
+): Promise<SourceText[]> {
   const sources: SourceText[] = [];
   for (const path of paths) {
-    signal?.throwIfAborted();
     if (!CODE.test(path) || GENERATED_NAME.test(path)) continue;
-    const code = await readClean(dir, path);
+    at(path);
+    // One file that can't be opened, such as a name that isn't UTF-8, must not end the build.
+    const code = skip.has(path) ? undefined : await readClean(dir, path).catch(() => undefined);
+    if (code === undefined) {
+      sources.push({ path, code: '', lines: 0, hash: hashOf(`not read: ${path}`) });
+      continue;
+    }
     if (!code?.trim() || GENERATED_TEXT.test(code.slice(0, 600)) || isMinified(code)) continue;
     sources.push({
       path,
       code,
       lines: code.replace(/\n$/, '').split('\n').length,
-      hash: createHash('sha256').update(code).digest('hex'),
+      hash: hashOf(code),
     });
   }
+  // Without this, a copy deleted while it is read would look like a repository whose files can't be opened.
+  at(null);
+  await stat(dir);
   return sources;
 }
 

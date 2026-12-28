@@ -9,6 +9,7 @@ import { validate } from '../validate.ts';
 import { deleteMap, estimate, readAvailable, readRepositories, startMap } from './service.ts';
 
 const githubId = z.coerce.number().int().positive();
+const LIMIT = 'The limit must be more than $0 and at most $100,000.';
 const id = validate('param', z.object({ id: z.uuid() }));
 
 export const repositoryRoutes = (db: Db) =>
@@ -22,7 +23,10 @@ export const repositoryRoutes = (db: Db) =>
       '/',
       validate(
         'json',
-        z.object({ githubId: z.number().int().positive(), limit: z.number().positive().max(100_000) }),
+        z.object({
+          githubId: z.number().int().positive(),
+          limit: z.number(LIMIT).positive(LIMIT).max(100_000, LIMIT),
+        }),
       ),
       async (c) => c.json(await startMap(db, c.req.valid('json')), 201),
     )

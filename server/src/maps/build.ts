@@ -1,15 +1,16 @@
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
-import { CLAUDE } from '../claude/run.ts';
+import { checkVersion, CLAUDE } from '../claude/run.ts';
 import type { ClaudeCommand } from '../claude/run.ts';
 import type { Db } from '../db/client.ts';
 import { builds, components, connections, files, symbols, systems } from '../db/schema.ts';
-import { isTest, readFacts } from '../facts/read.ts';
+import { isTest } from '../facts/read.ts';
 import type { Facts } from '../facts/read.ts';
+import { readApart } from '../facts/reader.ts';
 import { newestBuild } from '../jobs/queue.ts';
 import { indexComponent, indexFiles } from '../lookups/index.ts';
 import { ask, makeAsker } from './ask.ts';
 import type { Asker } from './ask.ts';
-import { explainAnswer, explainRequest, pickFiles } from './explain.ts';
+import { explainAnswer, explainRequest, NO_EXPLANATION, pickFiles } from './explain.ts';
 import type { ExplainInput } from './explain.ts';
 import { checkGrouping, groupAnswer, groupRequest, makeUnits } from './group.ts';
 import type { Grouping } from './group.ts';
@@ -31,7 +32,6 @@ const AT_ONCE = 3;
 const READ = 10;
 const GROUPED = 15;
 const INDEXED = 30;
-const NO_EXPLANATION = 'Claude gave no usable explanation for this component. You can write one yourself.';
 
 type Progress = Partial<
   Pick<
@@ -79,11 +79,12 @@ async function build({ db, repositoryId, dir, commit, signal, claude = CLAUDE }:
       .where(and(eq(builds.id, row.id), ne(builds.state, 'stopped')));
   };
 
-  await settleLost(db, row.id);
+  await settleLost(db, repositoryId);
   // The weekly use may be from days ago. The first call brings it up to date.
   await update({ state: 'reading', commit, weeklyUse: null, minutesLeft: null, error: null });
-  const facts = await readFacts(dir, signal);
-  if (facts.files.length === 0)
+  await checkVersion(claude, signal);
+  const facts = await readApart('facts', dir, signal);
+  if (!facts.files.some((file) => file.code))
     throw new Error('This repository has no TypeScript, JavaScript or Python code to map.');
   await update({ percent: READ });
 
@@ -260,7 +261,8 @@ async function explain(
     await db
       .update(components)
       .set({
-        explanation: sql`case when ${components.explanation} = '' then ${NO_EXPLANATION} else ${components.explanation} end`,
+        // Never the text for the older code, which would look like the truth about the new one.
+        explanation: NO_EXPLANATION,
         explainedHash: codeHash,
         state: 'done',
       })

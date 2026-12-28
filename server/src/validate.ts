@@ -11,9 +11,11 @@ export function validate<Target extends keyof ValidationTargets, Schema extends 
   return zValidator(target, schema, (result) => {
     if (!result.success) {
       const issue = result.error.issues[0];
+      const message = issue?.message ?? 'not valid';
       const field = issue?.path.join('.') ?? '';
+      // Our own messages are sentences for the owner. Those of zod need the name of the field to make sense.
       throw new HTTPException(400, {
-        message: `${field === '' ? 'Request' : field}: ${issue?.message ?? 'not valid'}`,
+        message: message.endsWith('.') ? message : `${field === '' ? 'Request' : field}: ${message}`,
       });
     }
   });

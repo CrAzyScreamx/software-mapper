@@ -1,6 +1,6 @@
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link as RouterLink, Navigate, useSearchParams } from 'react-router-dom';
 import type { CodeMap, Repository } from 'shared/api';
 import { PageHeader } from '../components/PageHeader.tsx';
@@ -14,7 +14,8 @@ import { ComponentInspector, SystemInspector } from '../features/map/Inspector.t
 import { mostConnected } from '../features/map/links.ts';
 import { SystemsMap } from '../features/map/SystemsMap.tsx';
 import { useApi } from '../hooks/useApi.ts';
-import { useRepository } from '../hooks/useShell.ts';
+import { useKeepFocus } from '../hooks/useKeepFocus.ts';
+import { useRepository, versionOf } from '../hooks/useShell.ts';
 import { color } from '../lib/palette.ts';
 import { apiPath, paths, type Level } from '../lib/paths.ts';
 import { sure } from '../lib/sure.ts';
@@ -27,17 +28,20 @@ const news: Partial<Record<Repository['status'], string>> = {
   failed: 'The last update failed.',
 };
 
+/** While Claude explains, so that finished parts appear, also those that end just after a stop. */
+const nextRead = (map: CodeMap) =>
+  map.components.some(({ state }) => state === 'explaining') ? 3_000 : null;
+
 export function MapPage() {
   const { repositoryId, repository } = useRepository();
-  // Read again when a build or update ends.
   const {
     data: map,
     error,
     reload,
   } = useApi<CodeMap>(
     repository?.mappedAt ? apiPath(repositoryId, '/map') : null,
-    undefined,
-    repository?.mappedAt,
+    nextRead,
+    versionOf(repository),
   );
   if (!repository) return <RepositoryNotFound />;
   if (!repository.mappedAt) return <Navigate replace to={paths.build(repositoryId)} />;
@@ -62,6 +66,9 @@ export function MapPage() {
 function MapView({ map, repository }: { map: CodeMap; repository: Repository }) {
   const [search, setSearch] = useSearchParams();
   const [note, setNote] = useState('');
+  // Opened from a box on the map that is gone now, so focus moves to a box of the new one.
+  const [opened, setOpened] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
   const wanted = search.get('level');
   const level: Level = wanted === 'systems' || wanted === 'files' ? wanted : 'components';
   const component =
@@ -69,6 +76,7 @@ function MapView({ map, repository }: { map: CodeMap; repository: Repository }) 
     sure(map.components.find(({ id }) => id === mostConnected(map)));
   const files = map.files.filter(({ componentId }) => componentId === component.id);
   const file = files.find(({ id }) => id === search.get('file')) ?? files[0];
+  useKeepFocus(heading, `${level} ${component.id}`);
 
   const show = (view: { level?: Level; component?: string; file?: string | null }) => {
     const next = new URLSearchParams({
@@ -97,6 +105,7 @@ function MapView({ map, repository }: { map: CodeMap; repository: Repository }) 
             value={level}
             options={levels}
             onChange={(next) => {
+              setOpened('');
               show({ level: next });
             }}
           />
@@ -129,10 +138,12 @@ function MapView({ map, repository }: { map: CodeMap; repository: Repository }) 
               map={map}
               component={component}
               selectedFile={file?.id ?? null}
+              takeFocus={opened === component.id}
               onPickFile={(id) => {
                 show({ file: id });
               }}
               onPickComponent={(id) => {
+                setOpened(id);
                 show({ component: id });
               }}
             />
@@ -143,11 +154,9 @@ function MapView({ map, repository }: { map: CodeMap; repository: Repository }) 
             (news[repository.status] && (
               <>
                 {news[repository.status]}{' '}
-                {repository.status !== 'stale' && (
-                  <Link component={RouterLink} to={paths.build(repository.id)}>
-                    Show build
-                  </Link>
-                )}
+                <Link component={RouterLink} to={paths.build(repository.id)}>
+                  Show build
+                </Link>
               </>
             ))}
         </StatusLine>
@@ -165,9 +174,15 @@ function MapView({ map, repository }: { map: CodeMap; repository: Repository }) 
         }}
       >
         {level === 'systems' ? (
-          <SystemInspector map={map} systemId={component.systemId} />
+          <SystemInspector heading={heading} map={map} systemId={component.systemId} />
         ) : (
-          <ComponentInspector map={map} component={component} level={level} fileId={file?.id ?? null} />
+          <ComponentInspector
+            heading={heading}
+            map={map}
+            component={component}
+            level={level}
+            fileId={file?.id ?? null}
+          />
         )}
       </Box>
     </Box>

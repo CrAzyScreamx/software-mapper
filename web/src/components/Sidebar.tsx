@@ -1,14 +1,11 @@
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
 import type { ReactNode } from 'react';
-import { Link, matchPath, useLocation } from 'react-router-dom';
+import { Form, Link, matchPath, useLocation, useNavigation } from 'react-router-dom';
 import type { Repository } from 'shared/api';
-import { useAction } from '../hooks/useAction.ts';
-import { api, SIGNED_OUT } from '../lib/api.ts';
 import { color } from '../lib/palette.ts';
 import { paths } from '../lib/paths.ts';
 import { Logo } from './Logo.tsx';
-import { Problem } from './Problem.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 
 const itemStyle = (on: boolean, dim: boolean) => ({
@@ -55,15 +52,9 @@ const Item = ({ to, on, dim = false, nested = false, name, children }: ItemProps
 
 export function Sidebar({ repositories }: { repositories: Repository[] }) {
   const { pathname } = useLocation();
-  const { busy, error, run } = useAction();
+  const leaving = useNavigation().formAction === '/signout';
   const open = matchPath('/repositories/:id/*', pathname);
   const page = open?.params['*'] ?? '';
-  const signOut = () => {
-    run(async () => {
-      await api.post('/auth/signout');
-      window.dispatchEvent(new Event(SIGNED_OUT));
-    });
-  };
   return (
     <Box
       component="nav"
@@ -142,11 +133,13 @@ export function Sidebar({ repositories }: { repositories: Repository[] }) {
         </svg>
       </Item>
       <Box sx={{ mt: 'auto', pt: '.6rem' }}>
-        <Problem>{error}</Problem>
         <Item to="/settings" on={pathname === '/settings'} dim name="Settings" />
-        <ButtonBase disabled={busy} onClick={signOut} sx={itemStyle(false, true)}>
-          Sign out
-        </ButtonBase>
+        {/* A form, so that an open editor can ask about unsaved text, as with every other way out. */}
+        <Form method="post" action="/signout">
+          <ButtonBase type="submit" disabled={leaving} sx={itemStyle(false, true)}>
+            Sign out
+          </ButtonBase>
+        </Form>
       </Box>
     </Box>
   );

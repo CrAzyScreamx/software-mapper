@@ -19,7 +19,7 @@ export function SettingsPage() {
   const [note, setNote] = useState('');
   const { hash } = useLocation();
   const change = (next: Settings, text: string) => {
-    setData(next);
+    setData(() => next);
     setNote(text);
   };
   const scrollToHash = useCallback(

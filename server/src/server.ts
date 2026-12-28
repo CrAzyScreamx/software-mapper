@@ -4,6 +4,7 @@ import { printSetupCode } from './auth/setup.ts';
 import type { Db } from './db/client.ts';
 import { startChecks } from './github/check.ts';
 import { removeOldCopies } from './github/copy.ts';
+import { settleLost } from './maps/spend.ts';
 import { startWorker, type Runs } from './worker.ts';
 
 /** Starts everything on a migrated database. Without `hostname` it can be reached from other computers. `stop` gives an unfinished job back first. */
@@ -13,17 +14,30 @@ export async function startServer(
   port: number,
   hostname?: string,
 ): Promise<{ stop: () => Promise<void> }> {
-  await removeOldCopies();
-  await printSetupCode(db);
-  const server = await new Promise<ReturnType<typeof serve>>((ready, reject) => {
+  let prepared: () => void = () => undefined;
+  const ready = new Promise<void>((done) => (prepared = done));
+  const app = createApp(db);
+  // The port comes first: if another server has it, that one still needs its copies and its setup code.
+  const server = await new Promise<ReturnType<typeof serve>>((listening, reject) => {
     const starting = serve(
-      { fetch: createApp(db).fetch, port, ...(hostname === undefined ? {} : { hostname }) },
+      {
+        fetch: async (request, bindings) => {
+          await ready;
+          return app.fetch(request, bindings);
+        },
+        port,
+        ...(hostname === undefined ? {} : { hostname }),
+      },
       () => {
-        ready(starting);
+        listening(starting);
       },
     );
     starting.once('error', reject);
   });
+  await removeOldCopies();
+  await printSetupCode(db);
+  await settleLost(db);
+  prepared();
   const worker = await startWorker(db, runs);
   const stopChecks = startChecks(db);
   return {

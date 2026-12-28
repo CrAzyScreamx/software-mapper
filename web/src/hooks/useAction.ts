@@ -17,5 +17,8 @@ export function useAction() {
         setBusy(false);
       });
   };
-  return { busy, error, run };
+  const clear = () => {
+    setError('');
+  };
+  return { busy, error, run, clear };
 }

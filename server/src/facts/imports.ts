@@ -2,7 +2,11 @@
 export type ImportFact = { from: string; names: { local: string; name: string }[]; reexport: boolean };
 
 const withoutComments = (text: string): string =>
-  text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|\s)\/\/.*$/gm, '$1');
+  text
+    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ')
+    .replace(/(^|\s)\/\/.*$/gm, '$1')
+    // The patterns below get slow on long runs of spaces.
+    .replace(/\s+/g, ' ');
 
 function parseList(list: string, between: RegExp): { local: string; name: string }[] {
   return list.split(',').flatMap((part) => {
@@ -29,7 +33,7 @@ function parseScript(text: string): ImportFact[] {
 }
 
 function parsePython(text: string): ImportFact[] {
-  const clean = text.replace(/#.*$/gm, '').replace(/[()\\]/g, ' ');
+  const clean = text.replace(/#.*$/gm, '').replace(/[()\\\s]+/g, ' ');
   const from = /^\s*from\s+([.\s]*[\w.]*)\s+import\s+([\s\S]+)$/.exec(clean);
   if (from?.[1] && from[2]) {
     // Everything a Python file imports can be imported again from it.

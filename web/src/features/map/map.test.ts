@@ -4,7 +4,7 @@ import { createFakeApi } from '../../fake/api.ts';
 import type { CodeMap } from 'shared/api';
 import { layoutComponents, layoutSystems, type Layout } from './layout.ts';
 import { linesFor, systemLinks } from './links.ts';
-import { routeLinks, type Route } from './routes.ts';
+import { labelAt, routeLinks, type Route } from './routes.ts';
 import { sure } from '../../lib/sure.ts';
 
 const api = createFakeApi();
@@ -69,6 +69,30 @@ test.each([1, 2, 3, 5, 8])('no line crosses a card or leaves the map with %i sys
   const routes = routeLinks(links, layout, size.em, 2.2);
   expect(routes.flatMap((route) => crossings(route, layout))).toEqual([]);
   expect(inside(routes, size.width, layout.height)).toBe(true);
+});
+
+test('a straight line and a line around it never share a height, and numbers stay off the cards', () => {
+  const size = sure(sizes[0]);
+  const layout = layoutSystems(['a', 'b', 'c', 'd', 'e'], 300, size);
+  const links = ['a>b', 'e>a', 'e>b', 'c>b', 'a>c'].map((text) => {
+    const [from = '', to = ''] = text.split('>');
+    return { from, to, weight: 1 };
+  });
+  const routes = routeLinks(links, layout, size.em, 2.2);
+  const b = sure(layout.boxes.get('b'));
+  const heights = routes
+    .flatMap(({ points }) => [sure(points[0]), sure(points.at(-1))])
+    .filter(([x]) => x <= b.x && x > b.x - layout.gutter - 1)
+    .map(([, y]) => y);
+  // The line from a to b has two ends here, at one height.
+  expect(new Set(heights).size).toBe(heights.length - 1);
+  for (const route of routes) {
+    const { left, top } = labelAt(route, layout.gutter);
+    const covered = [...layout.boxes.values()].filter(
+      (box) => left > box.x - 7 && left < box.x + box.w + 7 && top > box.y && top < box.y + box.h,
+    );
+    expect(covered).toEqual([]);
+  }
 });
 
 test('large maps draw only the eight strongest lines of the selection', () => {

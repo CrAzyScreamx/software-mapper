@@ -98,7 +98,10 @@ test('the whole path, from sign-in to delete', async () => {
   // The owner's words, then a push that changes the code under them.
   const auth = done.map.components.find((one) => one.name === 'Auth')?.id ?? '';
   const readAuth = () => call<ComponentDetail>('GET', `${at}/components/${auth}`);
-  await call('PUT', `${at}/components/${auth}/explanation`, { text: 'Sessions end after a pelican lands.' });
+  await call('PUT', `${at}/components/${auth}/explanation`, {
+    text: 'Sessions end after a pelican lands.',
+    version: (await readAuth()).explanation.version,
+  });
   github.commit(SESSION_FILE, `${github.read(SESSION_FILE)}\nexport function renewSession() {}\n`);
   const push = github.pushOf();
   const deliver = async () => (await request('POST', '/api/github/webhook', push.body, push.headers)).status;

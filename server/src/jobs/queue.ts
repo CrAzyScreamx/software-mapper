@@ -5,11 +5,12 @@ import { builds, jobs, repositories } from '../db/schema.ts';
 
 export type Job = typeof jobs.$inferSelect;
 type Build = typeof builds.$inferSelect;
+type Repository = typeof repositories.$inferSelect;
 type Connection = Pick<Db, 'select' | 'insert' | 'update'>;
 
 const MAX_ATTEMPTS = 3;
 const LEASE = sql`now() + interval '2 minutes'`;
-const ACTIVE: Build['state'][] = ['reading', 'grouping', 'explaining'];
+const ACTIVE: Build['state'][] = ['queued', 'reading', 'grouping', 'explaining'];
 
 export const isActive = (build: Build): boolean => ACTIVE.includes(build.state);
 
@@ -23,42 +24,90 @@ export async function newestBuild(db: Connection, repositoryId: string): Promise
   return build;
 }
 
+/** A build or update waits for its turn or its next try. For an update, the newest build can still be the one before. */
+export async function isWaiting(db: Connection, repositoryId: string): Promise<boolean> {
+  const open = await db
+    .select({ status: jobs.status })
+    .from(jobs)
+    .where(and(eq(jobs.repositoryId, repositoryId), inArray(jobs.status, ['queued', 'running'])));
+  return open.length > 0 && open.every((job) => job.status === 'queued');
+}
+
+/**
+ * Everything here locks the repository before its jobs and builds. Otherwise two of them can block each other, or both
+ * queue a job. This kind of lock lets a running build go on adding rows that point at the repository.
+ */
+async function lockRepository(db: Connection, id: string): Promise<Repository | undefined> {
+  const [found] = await db.select().from(repositories).where(eq(repositories.id, id)).for('no key update');
+  return found;
+}
+
 /** Does nothing if the repository already has a waiting job, since that one will copy the newest code. */
 export async function enqueue(db: Connection, repositoryId: string, kind: Job['kind']): Promise<void> {
   await db.insert(jobs).values({ repositoryId, kind }).onConflictDoNothing();
 }
 
-/** Records the newest commit on the main branch, and updates the map if it is a new one. */
+/**
+ * Records the newest commit on the main branch, and updates the map if needed. After a stop or a limit nothing starts
+ * until the owner continues. A failed update starts again for new code, or for the same code after a while.
+ */
 export async function noteCommit(db: Db, repositoryId: string, commit: string): Promise<void> {
   await db.transaction(async (tx) => {
-    // The row lock makes a webhook and the 15-minute check wait for each other.
-    const [repository] = await tx
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, repositoryId))
-      .for('update');
-    if (repository === undefined || repository.latestCommit === commit) return;
+    const repository = await lockRepository(tx, repositoryId);
+    if (repository === undefined) return;
+    const { status, mappedCommit, latestCommit } = repository;
+    // A failed update may have left a mix of two commits, so then even the mapped commit needs one.
+    const failed = status === 'failed' && mappedCommit !== null;
+    if (latestCommit === commit && !(failed && (await mayRetry(tx, repositoryId)))) return;
     // A first build that isn't finished has no map to update; the worker compares commits when it ends.
-    const update = repository.mappedCommit !== null && repository.mappedCommit !== commit;
+    const update = mappedCommit !== null && status !== 'stopped' && (failed || mappedCommit !== commit);
     await tx
       .update(repositories)
-      .set({ latestCommit: commit, ...(update && repository.status === 'ready' ? { status: 'stale' } : {}) })
+      .set({
+        latestCommit: commit,
+        ...(update && (failed || status === 'ready') ? { status: 'stale', error: null } : {}),
+      })
       .where(eq(repositories.id, repositoryId));
     if (update) await enqueue(tx, repositoryId, 'update');
   });
 }
 
+/** Waits 10 minutes after the first failed update, then 20, 40 and so on, up to a day. */
+async function mayRetry(db: Connection, repositoryId: string): Promise<boolean> {
+  const lastDone = sql`(select max(d.created_at) from ${jobs} d where d.repository_id = ${repositoryId} and d.status = 'done')`;
+  const [failed] = await db
+    .select({
+      // The lease was renewed until the job ended, so it tells when that was.
+      due: sql<boolean>`coalesce(max(${jobs.leaseUntil}) + least(interval '10 minutes' * power(2, least(count(*), 20) - 1), interval '1 day') <= now(), true)`,
+    })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.repositoryId, repositoryId),
+        eq(jobs.status, 'failed'),
+        sql`${jobs.createdAt} > coalesce(${lastDone}, '-infinity')`,
+      ),
+    );
+  return failed?.due ?? true;
+}
+
 export async function stopBuild(db: Db, repositoryId: string): Promise<void> {
   await db.transaction(async (tx) => {
-    const stopped = await tx
-      .update(jobs)
-      .set({ status: 'cancelled' })
-      .where(and(eq(jobs.repositoryId, repositoryId), inArray(jobs.status, ['queued', 'running'])))
-      .returning({ id: jobs.id });
-    if (stopped.length === 0) throw new HTTPException(409, { message: 'Nothing is being built right now.' });
+    await lockRepository(tx, repositoryId);
+    const stopped = await cancelJobs(tx, repositoryId, ['queued', 'running']);
+    if (stopped === 0) throw new HTTPException(409, { message: 'Nothing is being built right now.' });
     await markStopped(tx, repositoryId);
     await tx.update(repositories).set({ status: 'stopped' }).where(eq(repositories.id, repositoryId));
   });
+}
+
+async function cancelJobs(db: Connection, repositoryId: string, statuses: Job['status'][]): Promise<number> {
+  const rows = await db
+    .update(jobs)
+    .set({ status: 'cancelled' })
+    .where(and(eq(jobs.repositoryId, repositoryId), inArray(jobs.status, statuses)))
+    .returning({ id: jobs.id });
+  return rows.length;
 }
 
 async function markStopped(db: Connection, repositoryId: string): Promise<void> {
@@ -70,11 +119,7 @@ async function markStopped(db: Connection, repositoryId: string): Promise<void> 
 
 export async function continueBuild(db: Db, repositoryId: string): Promise<void> {
   await db.transaction(async (tx) => {
-    const [repository] = await tx
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, repositoryId))
-      .for('update');
+    const repository = await lockRepository(tx, repositoryId);
     if (repository === undefined) throw new HTTPException(404, { message: 'This repository has no map.' });
     const build = await newestBuild(tx, repositoryId);
     const waiting = await tx
@@ -82,9 +127,9 @@ export async function continueBuild(db: Db, repositoryId: string): Promise<void>
       .from(jobs)
       .where(and(eq(jobs.repositoryId, repositoryId), eq(jobs.status, 'queued')));
     if (build === undefined || waiting.length > 0 || !['stopped', 'limit', 'failed'].includes(build.state)) {
-      if (repository.status !== 'stopped' || waiting.length > 0 || build?.state !== 'done')
+      if (!['stopped', 'failed'].includes(repository.status) || waiting.length > 0 || build?.state !== 'done')
         throw new HTTPException(409, { message: 'There is no stopped build to continue.' });
-      // Stopped before the update had a row of its own, or in the moment the build finished.
+      // The update ended before it had a row of its own, or was stopped in the moment it finished.
       if (repository.mappedCommit !== null) {
         await tx
           .update(repositories)
@@ -97,7 +142,7 @@ export async function continueBuild(db: Db, repositoryId: string): Promise<void>
     await tx
       .update(builds)
       .set({
-        state: 'reading',
+        state: 'queued',
         error: null,
         finishedAt: null,
         // Continuing allows the same amount again. Not after the monthly limit or Claude's own: more room in this
@@ -176,11 +221,7 @@ export async function renew(db: Db, job: Job): Promise<boolean> {
 /** Closes a job whose build ended by itself: finished, or at a limit. `skipped`: there was nothing to build. */
 export async function finish(db: Db, job: Job, commit: string, skipped: boolean): Promise<void> {
   await db.transaction(async (tx) => {
-    const [repository] = await tx
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, job.repositoryId))
-      .for('update');
+    const repository = await lockRepository(tx, job.repositoryId);
     const owned = await tx.update(jobs).set({ status: 'done' }).where(mine(job)).returning({ id: jobs.id });
     if (repository === undefined || owned.length === 0) return;
 
@@ -188,6 +229,8 @@ export async function finish(db: Db, job: Job, commit: string, skipped: boolean)
     if (!skipped && (build === undefined || isActive(build) || build.state === 'failed'))
       throw new Error('The build ended without a result.');
     if (!skipped && build?.state !== 'done') {
+      // At a limit. A push may have queued the next update already; that has to wait for the owner too.
+      await cancelJobs(tx, repository.id, ['queued']);
       await tx.update(repositories).set({ status: 'stopped' }).where(eq(repositories.id, repository.id));
       return;
     }
@@ -215,7 +258,8 @@ async function requeue(
   db: Connection,
   job: Job,
   change: Partial<typeof jobs.$inferInsert> | object,
-): Promise<boolean> {
+  error: string | null,
+): Promise<void> {
   const [other] = await db
     .select({ id: jobs.id })
     .from(jobs)
@@ -226,30 +270,47 @@ async function requeue(
     .set({ ...change, status: other === undefined ? 'queued' : 'cancelled' })
     .where(mine(job))
     .returning({ id: jobs.id });
-  return rows.length > 0;
+  if (rows.length > 0)
+    await setActiveBuild(db, job.repositoryId, { state: 'queued', error, minutesLeft: null });
+}
+
+/** Changes the newest build, unless it has ended. */
+async function setActiveBuild(
+  db: Connection,
+  repositoryId: string,
+  values: Partial<typeof builds.$inferInsert>,
+): Promise<void> {
+  const build = await newestBuild(db, repositoryId);
+  if (build !== undefined && isActive(build))
+    await db.update(builds).set(values).where(eq(builds.id, build.id));
 }
 
 /** Gives the job back at shutdown. It doesn't count as a failed attempt. */
 export async function release(db: Db, job: Job): Promise<void> {
-  await db.transaction((tx) => requeue(tx, job, { attempts: job.attempts - 1 }));
+  await db.transaction(async (tx) => {
+    await lockRepository(tx, job.repositoryId);
+    await requeue(tx, job, { attempts: job.attempts - 1 }, null);
+  });
 }
 
 /** Tries again after 30 seconds, then 2 minutes, then gives up. `message` is shown to the owner. */
 export async function fail(db: Db, job: Job, message: string): Promise<void> {
   await db.transaction(async (tx) => {
+    await lockRepository(tx, job.repositoryId);
     if (job.attempts < MAX_ATTEMPTS) {
       const wait = 30 * 4 ** (job.attempts - 1);
-      await requeue(tx, job, { error: message, runAfter: sql`now() + make_interval(secs => ${wait})` });
+      const runAfter = sql`now() + make_interval(secs => ${wait})`;
+      await requeue(tx, job, { error: message, runAfter }, message);
       return;
     }
     const rows = await tx.update(jobs).set({ status: 'failed', error: message }).where(mine(job)).returning();
     if (rows.length === 0) return;
-    const build = await newestBuild(tx, job.repositoryId);
-    if (build !== undefined && isActive(build))
-      await tx
-        .update(builds)
-        .set({ state: 'failed', error: message, minutesLeft: null, finishedAt: sql`now()` })
-        .where(eq(builds.id, build.id));
+    await setActiveBuild(tx, job.repositoryId, {
+      state: 'failed',
+      error: message,
+      minutesLeft: null,
+      finishedAt: new Date(),
+    });
     await tx
       .update(repositories)
       .set({ status: 'failed', error: message })
@@ -260,40 +321,57 @@ export async function fail(db: Db, job: Job, message: string): Promise<void> {
 /** After a stop, the build may have written its state once more before it noticed. */
 export async function settleStopped(db: Db, job: Job): Promise<void> {
   await db.transaction(async (tx) => {
-    const [repository] = await tx
-      .select({ status: repositories.status })
-      .from(repositories)
-      .where(eq(repositories.id, job.repositoryId))
-      .for('update');
+    const repository = await lockRepository(tx, job.repositoryId);
     if (repository?.status === 'stopped') await markStopped(tx, job.repositoryId);
   });
 }
 
 /**
- * Makes the row the build writes to: an update gets its own, unless an earlier one is still going.
- * False when there is nothing to build, or the job was stopped.
+ * Before the copy, so that a failed copy shows on the build and can be continued. An update gets a row of its own, unless
+ * an earlier one didn't finish: going on with that one keeps all its tries within one limit.
+ * Undefined when the job was stopped or deleted.
  */
-export async function prepareBuild(db: Db, job: Job, commit: string): Promise<boolean> {
+export async function beginJob(db: Db, job: Job): Promise<Repository | undefined> {
   return db.transaction(async (tx) => {
-    const [repository] = await tx
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, job.repositoryId))
-      .for('update');
+    const repository = await lockRepository(tx, job.repositoryId);
     const [owned] = await tx.select({ id: jobs.id }).from(jobs).where(mine(job));
-    if (repository === undefined || owned === undefined) return false;
+    if (repository === undefined || owned === undefined) return undefined;
     const build = await newestBuild(tx, job.repositoryId);
     if (build === undefined) throw new Error('This repository has no build to run.');
-    // After an update that didn't finish, the map is a mix of two commits, so equal commits prove nothing.
-    if (repository.mappedCommit === commit && build.state === 'done') return false;
+    const goesOn = isActive(build) || build.state === 'failed';
+    if (job.kind === 'update' && !(build.kind === 'update' && goesOn))
+      await tx
+        .insert(builds)
+        .values({ repositoryId: repository.id, kind: 'update', limit: repository.buildLimit });
+    else await tx.update(builds).set({ state: 'reading', finishedAt: null }).where(eq(builds.id, build.id));
     await tx
       .update(repositories)
       .set({ status: job.kind === 'build' ? 'building' : 'stale', error: null })
       .where(eq(repositories.id, repository.id));
-    if (job.kind === 'update' && !(build.kind === 'update' && isActive(build)))
-      await tx
-        .insert(builds)
-        .values({ repositoryId: repository.id, kind: 'update', commit, limit: repository.buildLimit });
+    return repository;
+  });
+}
+
+/** Just before the map is changed. False when it already describes this commit, or the job was stopped. */
+export async function prepareBuild(db: Db, job: Job, commit: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const repository = await lockRepository(tx, job.repositoryId);
+    const [owned] = await tx.select({ id: jobs.id }).from(jobs).where(mine(job));
+    if (repository === undefined || owned === undefined) return false;
+    const [build, before] = await tx
+      .select()
+      .from(builds)
+      .where(eq(builds.repositoryId, job.repositoryId))
+      .orderBy(desc(builds.createdAt))
+      .limit(2);
+    if (build === undefined) throw new Error('This repository has no build to run.');
+    // A build with a commit has changed the map already, which may then be a mix of two commits.
+    const mapped = repository.mappedCommit === commit && before?.state === 'done' && before.commit === commit;
+    if (build.commit === null && mapped) {
+      await tx.delete(builds).where(eq(builds.id, build.id));
+      return false;
+    }
+    await tx.update(builds).set({ commit }).where(eq(builds.id, build.id));
     return true;
   });
 }

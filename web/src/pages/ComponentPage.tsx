@@ -11,13 +11,15 @@ import { PageHeader } from '../components/PageHeader.tsx';
 import { LoadFailed, Loading, RepositoryNotFound } from '../components/PageState.tsx';
 import { ExplanationPanel } from '../features/component/ExplanationPanel.tsx';
 import { useApi } from '../hooks/useApi.ts';
-import { useRepository } from '../hooks/useShell.ts';
+import { useRepository, versionOf } from '../hooks/useShell.ts';
 import { count, number, shortNames } from '../lib/format.ts';
 import { color } from '../lib/palette.ts';
 import { apiPath, paths } from '../lib/paths.ts';
 import { mono } from '../theme.ts';
 
 const FIRST_FILES = 20;
+/** For what appears in place of the button that was just used. */
+const focus = (element: HTMLElement | null) => element?.focus();
 
 function Files({ files }: { files: FileDetail[] }) {
   const [showAll, setShowAll] = useState(false);
@@ -32,6 +34,7 @@ function Files({ files }: { files: FileDetail[] }) {
             <Typography
               component="h2"
               title={file.path}
+              {...(showAll && i === FIRST_FILES && { tabIndex: -1, ref: focus })}
               sx={{ fontFamily: mono, fontSize: '1rem', minWidth: 0, overflowWrap: 'anywhere' }}
             >
               {names[i]}
@@ -64,7 +67,7 @@ export function ComponentPage() {
   const { repositoryId, repository } = useRepository();
   const { componentId = '' } = useParams();
   const path = apiPath(repositoryId, `/components/${encodeURIComponent(componentId)}`);
-  const { data, error, reload, setData } = useApi<ComponentDetail>(path, undefined, repository?.mappedAt);
+  const { data, error, reload, setData } = useApi<ComponentDetail>(path, undefined, versionOf(repository));
   if (!repository) return <RepositoryNotFound />;
   if (!data)
     return (
@@ -127,7 +130,7 @@ export function ComponentPage() {
         }
       >
         <Button variant="outlined" component={RouterLink} to={showOnMap} sx={{ ml: 'auto' }}>
-          Show on map
+          {repository.mappedAt ? 'Show on map' : 'Show build'}
         </Button>
       </PageHeader>
       <Box
@@ -138,8 +141,9 @@ export function ComponentPage() {
             key={data.id}
             path={`${path}/explanation`}
             explanation={data.explanation}
+            gone={data.files.length === 0}
             onChange={(explanation) => {
-              setData({ ...data, explanation });
+              setData((old) => ({ ...old, explanation }));
             }}
           />
           <Box sx={{ mt: '1.8rem', pt: '1rem', borderTop: `1px solid ${color.rule}` }}>

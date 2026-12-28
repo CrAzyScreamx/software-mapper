@@ -25,7 +25,8 @@ Object.assign(process.env, {
   PUBLIC_URL: values.built ? 'http://localhost:8787' : 'http://localhost:5173',
   ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
   PORT: '8787',
-  DATA_DIR: fileURLToPath(new URL('../../data', import.meta.url)),
+  // Copies of code go here, apart from those of a real server.
+  DATA_DIR: fileURLToPath(new URL('../../data/demo', import.meta.url)),
 });
 // Only now, because these modules read the settings when they load.
 const { startDemo } = await import('./start.ts');

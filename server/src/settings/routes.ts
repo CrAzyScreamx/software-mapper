@@ -7,6 +7,8 @@ import { getInstallUrl, listRepositories } from '../github/app.ts';
 import { validate } from '../validate.ts';
 import { chooseClaudeAccess, getSettings, saveClaudeAccess, setMonthlyLimit } from './service.ts';
 
+const KEY = 'This is not a whole key or token. Copy it again, without spaces.';
+const LIMIT = 'The monthly limit must be between $0 and $100,000.';
 const access = z.enum(['apiKey', 'subscription']);
 
 async function readGitHub(db: Db): Promise<Settings['github']> {
@@ -30,7 +32,7 @@ export const settingsRoutes = (db: Db) => {
         'json',
         z.object({
           access,
-          value: z.string().trim().min(20, 'is too short').max(500).regex(/^\S+$/, 'has spaces in it'),
+          value: z.string().trim().min(20, KEY).max(500, KEY).regex(/^\S+$/, KEY),
         }),
       ),
       async (c) => {
@@ -43,8 +45,12 @@ export const settingsRoutes = (db: Db) => {
       await chooseClaudeAccess(db, c.req.valid('json').access);
       return c.json(await answer());
     })
-    .put('/limit', validate('json', z.object({ limit: z.number().min(0).max(100_000) })), async (c) => {
-      await setMonthlyLimit(db, c.req.valid('json').limit);
-      return c.json(await answer());
-    });
+    .put(
+      '/limit',
+      validate('json', z.object({ limit: z.number(LIMIT).min(0, LIMIT).max(100_000, LIMIT) })),
+      async (c) => {
+        await setMonthlyLimit(db, c.req.valid('json').limit);
+        return c.json(await answer());
+      },
+    );
 };

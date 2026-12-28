@@ -23,7 +23,7 @@ type Props = { github: Settings['github']; repositories: Repository[]; onDeleted
 
 export function GitHubSection({ github, repositories, onDeleted }: Props) {
   const [asking, setAsking] = useState('');
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clear } = useAction();
   const remove = ({ id, name }: Repository) => {
     run(async () => {
       await api.delete(apiPath(id));
@@ -76,6 +76,8 @@ export function GitHubSection({ github, repositories, onDeleted }: Props) {
               </Box>
               <Button
                 onClick={() => {
+                  if (busy) return;
+                  clear();
                   setAsking(repository.id);
                 }}
                 aria-label={`Delete map of ${repository.name}`}

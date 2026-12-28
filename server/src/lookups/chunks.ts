@@ -35,13 +35,17 @@ export function cutFile(path: string, content: string, symbols: Range[]): Piece[
       for (let from = start; from <= end; from += MOST_LINES)
         pieces.push({ start: from, end: Math.min(end, from + MOST_LINES - 1) });
   });
-  return pieces.flatMap(({ start, end }) => {
+  // Every symbol visits only its own pieces. Looking through all of them for each piece takes minutes on a long file.
+  const pieceAt = new Int32Array(lines.length + 2);
+  pieces.forEach(({ start, end }, at) => pieceAt.fill(at, start, end + 1));
+  const inside: string[][] = pieces.map(() => []);
+  for (const { name, startLine, endLine } of symbols)
+    for (let at = pieceAt[startLine] ?? pieces.length; (pieces[at]?.start ?? Infinity) <= endLine; at++)
+      inside[at]?.push(name);
+  return pieces.flatMap(({ start, end }, at) => {
     const text = lines.slice(start - 1, end).join('\n');
     if (!text.trim()) return [];
-    const inside = symbols
-      .filter((symbol) => symbol.startLine <= end && symbol.endLine >= start)
-      .map((symbol) => symbol.name);
-    const names = [path, ...inside];
+    const names = [path, ...(inside[at] ?? [])];
     return [
       { startLine: start, endLine: end, names: `${names.join(' ')} ${names.map(words).join(' ')}`, text },
     ];

@@ -31,3 +31,5 @@ export function shortNames(paths: string[]) {
     (seen.get(fileName(path)) ?? 0) > 1 ? path.split('/').slice(-2).join('/') : fileName(path),
   );
 }
+
+export const weekly = (use: number) => `${Math.round(use * 100)}% of your weekly Claude use is gone`;

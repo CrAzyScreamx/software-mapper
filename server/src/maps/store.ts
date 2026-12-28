@@ -30,23 +30,34 @@ async function inParts<Row>(
   for (let i = 0; i < rows.length; i += size) await insert(rows.slice(i, i + size));
 }
 
+/** Names that say nothing about what is in the file, so an equal one is no sign of a move. */
+const COMMON_NAME =
+  /^(?:index|main|mod|app|server|client|config|settings|constants|types|utils?|helpers?|common|base|core|models?|schemas?|services?|routes?|router|views?|urls|admin|apps|forms|api|page|layout|loading|error|route|setup|conftest|tests?|__\w+__)\.[\w.]+$/i;
+/** Search data and lists of names are indexed, and Postgres refuses very long values there. */
+const LONGEST_NAME = 200;
+export const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+/** The `codeHash` of a component without files. */
+export const NO_CODE = hashOf('');
+
 /** Pairs files that were moved, so they keep their component: the same content, or else the only one with that name. */
 function findMoved(gone: Old[], added: FileFacts[]): Map<string, Old> {
   const moved = new Map<string, Old>();
   const left = new Set(gone);
-  const pair = (key: (file: { path: string; hash: string }) => string): void => {
-    for (const file of added) {
-      if (moved.has(file.path)) continue;
-      const same = [...left].filter((old) => key(old) === key(file));
-      const rivals = added.filter((other) => !moved.has(other.path) && key(other) === key(file));
-      if (same[0] && same.length === 1 && rivals.length === 1) {
-        moved.set(file.path, same[0]);
-        left.delete(same[0]);
-      }
+  const pair = (key: (file: { path: string; hash: string }) => string | null): void => {
+    const [before, after] = [Map.groupBy(left, key), Map.groupBy(added, key)];
+    for (const [value, rivals] of after) {
+      const same = before.get(value) ?? [];
+      const files = rivals.filter((file) => !moved.has(file.path));
+      if (value === null || !same[0] || !files[0] || same.length > 1 || files.length > 1) continue;
+      moved.set(files[0].path, same[0]);
+      left.delete(same[0]);
     }
   };
   pair((file) => file.hash);
-  pair((file) => posix.basename(file.path));
+  pair((file) => {
+    const name = posix.basename(file.path);
+    return COMMON_NAME.test(name) ? null : name;
+  });
   return moved;
 }
 
@@ -86,6 +97,8 @@ export async function saveFacts(tx: Tx, repositoryId: string, facts: Facts): Pro
         hash: file.hash,
         content: file.code,
         misread: file.misread,
+        // What was said about the older code. Claude isn't asked about every file again.
+        ...(before.hash === file.hash ? {} : { explanation: '' }),
       })
       .where(eq(files.id, before.id));
     await tx.delete(chunks).where(eq(chunks.fileId, before.id));
@@ -125,6 +138,7 @@ export async function saveFacts(tx: Tx, repositoryId: string, facts: Facts): Pro
   const symbolRows = facts.files.flatMap((file) =>
     file.symbols.map((symbol, at) => ({
       ...symbol,
+      name: symbol.name.slice(0, LONGEST_NAME),
       id: symbolId(file.path, at) ?? undefined,
       repositoryId,
       fileId: fileId(file.path),
@@ -225,9 +239,7 @@ export async function refreshComponents(tx: Tx, repositoryId: string): Promise<v
     }
     // Changed tests don't change what a component does, so they don't cost a new explanation.
     const code = own.some((file) => !isTest(file.path)) ? own.filter((file) => !isTest(file.path)) : own;
-    const codeHash = createHash('sha256')
-      .update(code.map((file) => `${file.path}\n${file.hash}`).join('\n'))
-      .digest('hex');
+    const codeHash = hashOf(code.map((file) => `${file.path}\n${file.hash}`).join('\n'));
     const state = own.length === 0 || codeHash === component.explainedHash ? 'done' : 'waiting';
     await tx
       .update(components)

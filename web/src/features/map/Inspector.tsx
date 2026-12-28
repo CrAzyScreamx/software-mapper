@@ -2,22 +2,25 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Typography from '@mui/material/Typography';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import type { CodeMap, Component, ComponentDetail } from 'shared/api';
 import { Code } from '../../components/Code.tsx';
 import { Connections, Fact, type Target } from '../../components/Connections.tsx';
 import { Problem } from '../../components/Problem.tsx';
 import { useApi } from '../../hooks/useApi.ts';
+import { versionOf } from '../../hooks/useShell.ts';
 import { count, fileName, number, paragraphs } from '../../lib/format.ts';
 import { color } from '../../lib/palette.ts';
 import { apiPath, paths } from '../../lib/paths.ts';
 import { mono } from '../../theme.ts';
 import { linksOf, systemLinks } from './links.ts';
 
-const Heading = ({ name, detail, code = false }: { name: string; detail: string; code?: boolean }) => (
+type HeadingRef = Ref<HTMLHeadingElement>;
+type HeadingProps = { at: HeadingRef; name: string; detail: string; code?: boolean };
+const Heading = ({ at, name, detail, code = false }: HeadingProps) => (
   <>
-    <Typography variant="h2" sx={{ mb: '.1rem', overflowWrap: 'anywhere' }}>
+    <Typography ref={at} tabIndex={-1} variant="h2" sx={{ mb: '.1rem', overflowWrap: 'anywhere' }}>
       {name}
     </Typography>
     <Box
@@ -42,9 +45,9 @@ const Go = ({ to, children, first = false }: { to: string; children: string; fir
   </Box>
 );
 
-type SystemProps = { map: CodeMap; systemId: string };
+type SystemProps = { heading: HeadingRef; map: CodeMap; systemId: string };
 
-export function SystemInspector({ map, systemId }: SystemProps) {
+export function SystemInspector({ heading, map, systemId }: SystemProps) {
   const repositoryId = map.repository.id;
   const system = map.systems.find(({ id }) => id === systemId);
   if (!system) return null;
@@ -59,6 +62,7 @@ export function SystemInspector({ map, systemId }: SystemProps) {
   return (
     <>
       <Heading
+        at={heading}
         name={system.name}
         detail={`${count(mine.length, 'component')}, ${number(mine.reduce((sum, { lines }) => sum + lines, 0))} lines`}
       />
@@ -71,9 +75,15 @@ export function SystemInspector({ map, systemId }: SystemProps) {
   );
 }
 
-type Props = { map: CodeMap; component: Component; level: 'components' | 'files'; fileId: string | null };
+type Props = {
+  heading: HeadingRef;
+  map: CodeMap;
+  component: Component;
+  level: 'components' | 'files';
+  fileId: string | null;
+};
 
-export function ComponentInspector({ map, component, level, fileId }: Props) {
+export function ComponentInspector({ heading, map, component, level, fileId }: Props) {
   const repositoryId = map.repository.id;
   const {
     data: detail,
@@ -82,7 +92,7 @@ export function ComponentInspector({ map, component, level, fileId }: Props) {
   } = useApi<ComponentDetail>(
     apiPath(repositoryId, `/components/${encodeURIComponent(component.id)}`),
     undefined,
-    map.repository.mappedAt,
+    `${versionOf(map.repository)} ${component.state}`,
   );
   const readMore = <Go to={paths.component(repositoryId, component.id)}>Read more</Go>;
   const waiting = error ? (
@@ -96,11 +106,12 @@ export function ComponentInspector({ map, component, level, fileId }: Props) {
 
   if (level === 'files') {
     const listed = map.files.find(({ id }) => id === fileId);
-    if (!listed) return <Heading name={component.name} detail="This component has no files." />;
+    if (!listed) return <Heading at={heading} name={component.name} detail="This component has no files." />;
     const file = detail?.files.find(({ id }) => id === fileId);
     return (
       <>
         <Heading
+          at={heading}
           code
           name={fileName(listed.path)}
           detail={file?.snippet ? `${listed.path}:${file.snippet.startLine}` : listed.path}
@@ -130,6 +141,7 @@ export function ComponentInspector({ map, component, level, fileId }: Props) {
   return (
     <>
       <Heading
+        at={heading}
         name={component.name}
         {...(main
           ? { code: true, detail: main.snippet ? `${main.path}:${main.snippet.startLine}` : main.path }

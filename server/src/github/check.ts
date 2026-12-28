@@ -1,7 +1,7 @@
 import type { Db } from '../db/client.ts';
 import { repositories } from '../db/schema.ts';
 import { noteCommit } from '../jobs/queue.ts';
-import { installationToken, readNewestCommit } from './app.ts';
+import { codeToken, readNewestCommit } from './app.ts';
 
 const EVERY_MS = 15 * 60_000;
 
@@ -9,7 +9,7 @@ const EVERY_MS = 15 * 60_000;
 export async function checkForCommits(db: Db): Promise<void> {
   for (const { id, name, installationId, githubId } of await db.select().from(repositories)) {
     try {
-      const token = await installationToken(db, installationId, githubId);
+      const token = await codeToken(db, { installationId, githubId });
       await noteCommit(db, id, await readNewestCommit(token, name));
     } catch (error) {
       console.error(

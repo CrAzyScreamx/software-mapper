@@ -112,11 +112,13 @@ function buildOf(map: CodeMap, state: Build['state'], percent: number): Build {
     limit: 4,
     minutesLeft: (100 - percent) / 10,
     weeklyUse: null,
+    misreadFiles: 0,
     error: null,
     map: { systems, components, links, files },
   };
 }
 
+const unchanged = { codeChanged: false, suggestion: null, version: 'v1' };
 const short = ({ id, name }: Part) => ({ id, name });
 
 function makeStore(
@@ -169,7 +171,7 @@ function makeStore(
         };
       });
   const explanations = new Map<string, Explanation>(
-    parts.map((part) => [part.id, { text: part.text, writtenBy: 'claude', suggestion: null }]),
+    parts.map((part) => [part.id, { ...unchanged, text: part.text, writtenBy: 'claude' }]),
   );
   return { repository, map, parts, explanations, lookups, build: buildOf(map, 'done', 100) };
 }
@@ -244,17 +246,18 @@ export function createFakeApi(scenario: Scenario = 'normal') {
     return { githubId: i + 1, name: sure(name), lines: Number(lines), cost: Number(cost) };
   });
   const settings: Settings = {
-    claude: { active: 'apiKey', apiKeyEnding: '7Q2A', subscriptionUntil: null },
+    claude: { active: 'apiKey', apiKeyEnding: '7Q2A', subscriptionUntil: null, weeklyUse: null },
     spending: { month: '2026-12', spent: 6.4, limit: 20 },
     github: { repositories: 7, installUrl: 'https://github.com/settings/installations' },
   };
   if (scenario === 'disconnected')
-    settings.claude = { active: null, apiKeyEnding: null, subscriptionUntil: null };
+    settings.claude = { active: null, apiKeyEnding: null, subscriptionUntil: null, weeklyUse: null };
   if (scenario === 'subscription')
     settings.claude = {
       active: 'subscription',
       apiKeyEnding: '7Q2A',
       subscriptionUntil: '2027-12-28T00:00:00.000Z',
+      weeklyUse: 0.42,
     };
   for (const store of stores) {
     if (store.repository.id === 'docs-site') store.build = buildOf(store.map, 'explaining', 62);
@@ -277,6 +280,8 @@ export function createFakeApi(scenario: Scenario = 'normal') {
     stores[0]?.explanations.set('payments', {
       text: 'Charges cards and records the result. Finance checks these records every Monday, so never change a payment after it is saved.',
       writtenBy: 'owner',
+      codeChanged: true,
+      version: 'v2',
       suggestion: 'Charges cards and records the result. A charge can now be split across two cards.',
     });
 
@@ -340,10 +345,10 @@ export function createFakeApi(scenario: Scenario = 'normal') {
     const claudeText = old.suggestion ?? sure(store.parts.find((part) => part.id === id)).text;
     const next: Explanation =
       action === 'explanation'
-        ? { text: String(body.text), writtenBy: 'owner', suggestion: null }
+        ? { ...unchanged, text: String(body.text), writtenBy: 'owner' }
         : action === 'explanation/keep'
-          ? { ...old, suggestion: null }
-          : { text: claudeText, writtenBy: 'claude', suggestion: null };
+          ? { ...old, codeChanged: false, suggestion: null }
+          : { ...unchanged, text: claudeText, writtenBy: 'claude' };
     store.explanations.set(id, next);
     return ok(next);
   };

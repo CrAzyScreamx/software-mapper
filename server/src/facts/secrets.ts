@@ -1,15 +1,28 @@
 export const HIDDEN = '[hidden]';
 
+// Every repeat below has a most: one that starts again at each letter takes minutes on a long text.
+// "pass" alone is part of many words, such as "bypass" and "passed".
 const NAME =
-  '(?:password|passwd|pwd|passphrase|secret|token|credentials?|api_?key|(?:access|private|client|auth|encryption|signing|secret|master|account)_?key|connection_?string|authorization)';
+  '(?:password|passwd|pwd|passphrase|(?:(?<![a-z])|db|user|smtp|mail|redis|admin|root|my)pass(?![a-z])|secret|token|credentials?|api_?key|(?:access|private|client|auth|encryption|signing|secret|master|account)_?key|connection_?string|authorization)';
+/** What is about a secret and holds none: `token_url`, `password_field`. */
+const ABOUT =
+  '(?:urls?|uri|names?|types?|fields?|ids?|length|size|paths?|files?|headers?|labels?|expir\\w*|ttl|prefix|suffix|hint|error|message|count|limit|param|column|placeholder|regex|pattern|policy|rules?|env|scopes?|algorithm)(?![a-z])';
+/** `passwords`, `password1`, `apiKeyProd`, `API_KEY_ACME`. */
+const ENDING = `(?:s(?![a-z]))?(?:[_-]?(?:\\d{1,3}|(?:prod|production|dev|staging|stage|test|live|local|old|new|default|value)(?![a-z]))|_(?!${ABOUT})[a-z0-9]{1,12})?`;
 // A name in an address ("/reset?token=" + x) is followed by the end of a string, not the start of one.
-const NOT_IN_ADDRESS = String.raw`(?<![?&][\w-]*)`;
-const SEPARATOR = String.raw`(?:['"\]]*\s*(?::\s*[\w.<>| ]+?\s*=|[:=]{1,3}|\?\?|\|\|)|["'],)\s*(?!(?<=:\s*\n\s*)(?:"""|'''))`;
+const NOT_IN_ADDRESS = String.raw`(?<![?&][\w-]{0,40})`;
+const SEPARATOR = String.raw`(?:['"\]]{0,4}\s{0,100}(?::\s{0,20}[\w.<>| ]{1,80}?\s{0,20}=|[:=]{1,3}|\?\?|\|\|)|["'],)\s{0,200}(?!(?:"""|''')(?<=:\s{0,100}\n\s{0,100}(?:"""|''')))`;
+const NAMED = `${NOT_IN_ADDRESS}${NAME}${ENDING}${SEPARATOR}`;
+/** `Buffer.from(`, `atob(`, `new SecretStr(`: what is inside is still the secret. */
+const DECODER = String.raw`(?:(?:new\s{1,5})?(?:[\w.()]{0,40}\.)?(?:from|atob|btoa|b64decode|decode|encode|string|str|bytes|secretstr|secret)\(\s{0,100})?`;
+/** `setPassword('…')` and `.password('…')`. A call such as `getToken('name')` gets the name of one. */
+const SETTER = String.raw`(?:\b(?:set|with)\w{0,20}|\.)${NAME}\(\s{0,100}`;
+const ANY_TEXT = String.raw`"(?:\\[\s\S]|[^"\n\\]){0,1000}"|'(?:\\[\s\S]|[^'\n\\]){0,1000}'|${'`'}(?:\\[\s\S]|[^${'`'}\\]){0,1000}${'`'}`;
 
 /** Formats that are secrets wherever they appear. */
 const KNOWN = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[A-Za-z0-9+/=\s\\"'`,:-]{40,}?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g,
-  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[A-Za-z0-9+/=\s\\"'`,:-]{40,}/g,
+  // Up to its end line, or without one as far as it looks like a key. It never runs into the next key.
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:(?!-----BEGIN)[A-Za-z0-9+/=\s\\"'`,:-]){40,}?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|(?=-----BEGIN)|(?![A-Za-z0-9+/=\s\\"'`,:-]))/g,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
   /\bgh[a-z]_[A-Za-z0-9]{20,}/g,
   /\bgithub_pat_\w{20,}/g,
@@ -27,19 +40,34 @@ const KNOWN = [
   /\bpypi-[\w-]{30,}/g,
   /\bhf_[A-Za-z0-9]{20,}/g,
   /\bSG\.[\w-]{16,}\.[\w-]{16,}/g,
-  /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g,
+  /\beyJ[\w-]{8,4000}\.[\w-]{8,4000}\.[\w-]*/g,
 ];
 
+/** Nothing may follow the list in this pattern: then it never has to try again with less. */
+const NAMED_LIST = new RegExp(`(${NAMED}[\\[({])((?:[^\\[\\](){}'"\`]+|${ANY_TEXT}){0,1000})`, 'gi');
+/** `password = 'a' + 'b'`: every part. */
+const NAMED_SUM = new RegExp(
+  `(${NAMED}${DECODER})((?:${ANY_TEXT})(?:\\s{0,50}\\+\\s{0,50}(?:${ANY_TEXT})){1,50})`,
+  'gi',
+);
+/** The key in `jwt.sign(data, 'key')`. */
+const JWT_KEY =
+  /(\bjwt\.(?:sign|verify|encode|decode)\([^'"`\n]{1,200},\s{0,50})(["'`])([^"'`\n]{4,1000})\2/gi;
 const NAMED_STRING = new RegExp(
-  `(${NOT_IN_ADDRESS}${NAME}${SEPARATOR}[a-z]{0,2})(?:("""|'''|\`)((?:\\\\[\\s\\S]|(?!\\2)[\\s\\S])*)\\2|(["'])((?:\\\\[\\s\\S]|(?!\\4)[^\\n\\\\])*)\\4)`,
+  `((?:${NAMED}${DECODER}|${SETTER})[a-z]{0,2})(?:("""|'''|\`)((?:\\\\[\\s\\S]|(?!\\2)[^\\\\])*)\\2|(["'])((?:\\\\[\\s\\S]|(?!\\4)[^\\n\\\\])*)\\4)`,
   'gi',
 );
 const NAMED_FALLBACK = new RegExp(
-  `(${NAME}[^\\n"'\`]{0,40}?["'\`]?\\]?\\)?\\s*(?:\\?\\?|\\|\\||\\bor\\b)\\s*)(["'\`])((?:\\\\.|(?!\\2)[^\\n\\\\])*)\\2`,
+  `(${NAME}${ENDING}[^\\n"'\`]{0,40}?["'\`]?\\]?\\)?\\s{0,100}(?:\\?\\?|\\|\\||\\bor\\b)\\s{0,100})(["'\`])((?:\\\\.|(?!\\2)[^\\n\\\\])*)\\2`,
   'gi',
 );
-const NAMED_BARE = new RegExp(`(${NAME}\\s*[=:]\\s*)([^\\s'"\`,;&(){}\\[\\]]{8,})`, 'gi');
-const URL_LOGIN = /(\b[a-z][a-z0-9+.-]*:\/\/)([^\s/@'"`]+)@/gi;
+const NAMED_BARE = new RegExp(
+  `(${NAME}${ENDING}\\s{0,100}[=:]\\s{0,100})([^\\s'"\`,;&(){}\\[\\]]{8,})`,
+  'gi',
+);
+/** `user:password@`, up to the last `@` because a password can hold one. `localhost:3000/@x` is no login. */
+const URL_LOGIN =
+  /(\b[a-z][a-z0-9+.-]{0,30}:\/\/)([^\s/:'"`]{0,200}:(?!\d{1,5}\/)[^\s'"`]{0,500}|[^\s/@'"`]{1,500})@/gi;
 const SCHEME = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/=-]{16,})/g;
 const LONG_RUN = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
 
@@ -63,19 +91,32 @@ function looksRandom(text: string): boolean {
 /** Words that name a kind of secret, or the variable that holds one, rather than being one. */
 const harmless = (value: string): boolean =>
   value.trim().length < 4 ||
-  value.startsWith(HIDDEN) ||
+  /^\[hidden\]\n*$/.test(value) ||
+  // Case counts here: DATABASE_PASSWORD names a variable, correct_horse_battery is a password.
+  /^[A-Z]+(?:_[A-Z]+)+$/.test(value) ||
   new RegExp(`^${NAME}s?$`, 'i').test(value) ||
-  /^(?:string|number|text|(?:bearer|basic|token) ?|none|null|undefined|true|false|[A-Z]+(?:_[A-Z]+)+)$/i.test(
-    value,
-  );
+  /^(?:string|number|text|(?:bearer|basic|token) ?|none|null|undefined|true|false)$/i.test(value);
 
 function hideValue(value: string, quote: string): string {
   if (harmless(value)) return value;
   if (quote !== '`' && !value.includes('${')) return mark(value);
-  return value.replace(/\$\{[^}]*\}|(?:(?!\$\{)[\s\S])+/g, (part) =>
+  return value.replace(/\$\{[^}]{0,500}\}|(?:(?!\$\{)[\s\S])+/g, (part) =>
     part.startsWith('${') || harmless(part) ? part : mark(part),
   );
 }
+
+/** Hides the texts in `{ prod: 'a', "dev": 'b' }` or `['a', 'b']`, but not a name in front of its colon. */
+const hideList = (list: string): string =>
+  list.replace(new RegExp(ANY_TEXT, 'g'), (text, at: number) => {
+    const quote = text.charAt(0);
+    const end = at + text.length;
+    return /^\s*:/.test(list.slice(end, end + 20))
+      ? text
+      : quote + hideValue(text.slice(1, -1), quote) + quote;
+  });
+
+/** For names of files: only formats that are certainly a key, because long names often look random. */
+export const holdsKey = (text: string): boolean => KNOWN.some((pattern) => text.search(pattern) >= 0);
 
 /**
  * Replaces everything that looks like a secret. Line numbers stay the same.
@@ -94,6 +135,12 @@ export function hideSecrets(text: string): string {
       : `${scheme}${login.slice(0, colon)}:${HIDDEN}@`;
   });
   out = out.replace(SCHEME, `$1$2${HIDDEN}`);
+  out = out.replace(NAMED_LIST, (_, before: string, list: string) => before + hideList(list));
+  out = out.replace(NAMED_SUM, (_, before: string, texts: string) => before + hideList(texts));
+  out = out.replace(
+    JWT_KEY,
+    (_, before: string, quote: string, value: string) => before + quote + hideValue(value, quote) + quote,
+  );
   out = out.replace(
     NAMED_STRING,
     (_, before: string, long?: string, longValue?: string, short?: string, shortValue?: string) => {

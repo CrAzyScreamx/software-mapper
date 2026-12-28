@@ -1,4 +1,6 @@
 import { posix } from 'node:path';
+import { NO_STEPS } from './files.ts';
+import type { Steps } from './files.ts';
 
 /** Reads a small settings file such as package.json, or null. Only called with paths from the file list. */
 export type ReadText = (path: string) => Promise<string | null>;
@@ -42,8 +44,9 @@ const strings = (value: unknown): string[] =>
 /** JSON that may hold comments and trailing commas, as tsconfig.json does. */
 export function parseLooseJson(text: string): Json {
   const plain = text
-    .replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, (_, quoted?: string) => quoted ?? '')
-    .replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, (_, quoted?: string) => quoted ?? '');
+    // The ends are optional: looking for a missing one again from every quote takes minutes on a long file.
+    .replace(/("(?:\\.|[^"\\])*"?)|\/\/.*|\/\*[\s\S]*?(?:\*\/|$)/g, (_, quoted?: string) => quoted ?? '')
+    .replace(/("(?:\\.|[^"\\])*"?)|,(?=\s*[}\]])/g, (_, quoted?: string) => quoted ?? '');
   try {
     const value: unknown = JSON.parse(plain);
     return isObject(value) ? value : {};
@@ -61,7 +64,11 @@ function ancestors(path: string): string[] {
   return Array.from({ length: parts.length + 1 }, (_, i) => parts.slice(0, parts.length - i).join('/'));
 }
 
-export async function scriptModules(paths: string[], read: ReadText): Promise<ModuleFinder> {
+export async function scriptModules(
+  paths: string[],
+  read: ReadText,
+  { skip, at }: Steps = NO_STEPS,
+): Promise<ModuleFinder> {
   const all = new Set(paths);
   const aliases: Alias[] = [];
   const workspaces: Workspace[] = [];
@@ -107,10 +114,10 @@ export async function scriptModules(paths: string[], read: ReadText): Promise<Mo
     }
   }
 
-  for (const path of paths) {
+  async function readSettings(path: string): Promise<void> {
     const name = posix.basename(path);
     if (/^[jt]sconfig.*\.json$/.test(name)) await readAliases(path, folderOf(path), new Set());
-    if (name !== 'package.json') continue;
+    if (name !== 'package.json') return;
     const manifest = parseLooseJson((await read(path)) ?? '');
     const folder = folderOf(path);
     const map = (value: unknown): Record<string, string[]> => {
@@ -132,6 +139,12 @@ export async function scriptModules(paths: string[], read: ReadText): Promise<Mo
       const entries = strings([manifest.source, manifest.types, manifest.module, manifest.main]);
       workspaces.push({ name: manifest.name, folder, exports: map(manifest.exports), entries });
     }
+  }
+  for (const path of paths) {
+    if (skip.has(path)) continue;
+    at(path);
+    // A strange settings file, such as one nested thousands of levels deep, only loses its own short names.
+    await readSettings(path).catch(() => undefined);
   }
 
   const viaAlias = (from: string, module: string): string | null => {

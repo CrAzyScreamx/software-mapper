@@ -1,13 +1,16 @@
 import { createHmac } from 'node:crypto';
+import type { Settings } from 'shared/api';
+import { eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createApp } from './app.ts';
 import type { AgentEnv } from './auth/agent-token.ts';
 import { printSetupCode } from './auth/setup.ts';
-import { githubApp, jobs, owner, repositories, sessions, settings, setup } from './db/schema.ts';
+import { builds, githubApp, jobs, owner, repositories, sessions, settings, setup } from './db/schema.ts';
 import { testDb } from './db/testing.ts';
 import { env } from './env.ts';
 import { writeFiles } from './facts/samples/write.ts';
+import { isPublic } from './github/app.ts';
 import { connectFakeApp, OWNER, WEBHOOK_SECRET } from './github/fake.ts';
 import { startFakeGitHub } from './github/testing.ts';
 import { addSpending, getClaudeAccess } from './settings/service.ts';
@@ -35,6 +38,7 @@ beforeEach(async () => {
   github.account = OWNER.id;
   github.creator = OWNER;
   github.down = false;
+  github.blocked = [];
   cookie = '';
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -172,7 +176,7 @@ test('settings keep keys encrypted and show only the ending', async () => {
   await asOwner();
   const month = new Date().toISOString().slice(0, 7);
   expect(await json(call('GET', '/api/settings'))).toEqual({
-    claude: { active: null, apiKeyEnding: null, subscriptionUntil: null },
+    claude: { active: null, apiKeyEnding: null, subscriptionUntil: null, weeklyUse: null },
     spending: { month, spent: 0, limit: 20 },
     github: { repositories: 1, installUrl: `${env.GITHUB_URL}/apps/software-mapper-test/installations/new` },
   });
@@ -290,24 +294,67 @@ test('a push counts only with the right signature over the exact bytes', async (
   expect((await db.select().from(repositories))[0]?.status).toBe('stale');
 });
 
-test('wrong setup codes have to wait longer each time, and a right one starts again', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
-  try {
-    const guess = async (code = 'WRONG') => (await call('POST', '/api/setup', { code })).status;
-    for (let i = 0; i < 5; i++) expect(await guess()).toBe(403);
-    const code = await setupCode();
-    // Even the right one waits, or guessing would go on unseen.
-    expect(await guess(code)).toBe(429);
-    vi.advanceTimersByTime(2000);
-    expect(await guess()).toBe(403);
-    vi.advanceTimersByTime(2000);
-    expect(await guess()).toBe(429);
-    vi.advanceTimersByTime(2000);
-    expect(await guess(code)).toBe(200);
-    expect(await guess()).toBe(403);
-  } finally {
-    vi.useRealTimers();
+test('wrong setup codes never keep the owner out', async () => {
+  const code = await setupCode();
+  for (let i = 0; i < 20; i++) expect((await call('POST', '/api/setup', { code: 'WRONG' })).status).toBe(403);
+  expect((await call('POST', '/api/setup', { code })).status).toBe(200);
+});
+
+test.each([
+  ['mapper.example.com', true],
+  ['8.8.8.8', true],
+  ['[2001:db8::1]', true],
+  ['localhost', false],
+  ['app.localhost', false],
+  ['mapper.local', false],
+  ['nas', false],
+  ['127.0.0.1', false],
+  ['192.168.1.5', false],
+  ['172.20.0.3', false],
+  ['10.0.0.1', false],
+  ['[::1]', false],
+  ['[fd12::1]', false],
+])('GitHub can reach %s: %s', (hostname, expected) => {
+  expect(isPublic(hostname)).toBe(expected);
+});
+
+test('a repository that GitHub blocks is left out, but a list of only those is an error', async () => {
+  await asOwner();
+  github.blocked = ['ada/blocked'];
+  expect(await json(call('GET', '/api/repositories/available'))).toMatchObject([{ name: 'ada/shop' }]);
+  github.blocked = ['ada/blocked', 'ada/shop'];
+  // The sizes seen a moment ago are remembered per push.
+  github.commit('later.ts', '1');
+  expect((await call('GET', '/api/repositories/available')).status).toBe(502);
+});
+
+test('wrong values are explained in a whole sentence', async () => {
+  await asOwner();
+  for (const [method, path, body] of [
+    ['PUT', '/api/settings/limit', { limit: 200_000 }],
+    ['PUT', '/api/settings/limit', { limit: null }],
+    ['PUT', '/api/settings/claude', { access: 'apiKey', value: 'short' }],
+    ['POST', '/api/repositories', { githubId: 1, limit: 0 }],
+  ] as const) {
+    const answer = await call(method, path, body);
+    expect(answer.status).toBe(400);
+    expect(((await json(answer)) as { error: string }).error).toMatch(/^(The|This) [^:]+\.$/);
   }
+});
+
+test('settings show the weekly use that a build saw last, for a subscription only', async () => {
+  await asOwner();
+  const id = await mapShop();
+  await db.update(builds).set({ weeklyUse: 0.4 }).where(eq(builds.repositoryId, id));
+  const weeklyUse = async () => ((await json(call('GET', '/api/settings'))) as Settings).claude.weeklyUse;
+  expect(await weeklyUse()).toBeNull();
+  await call('PUT', '/api/settings/claude', {
+    access: 'subscription',
+    value: 'sk-ant-oat01-not-a-real-token',
+  });
+  expect(await weeklyUse()).toBe(0.4);
+  await db.update(builds).set({ finishedAt: sql`now() - interval '8 days'` });
+  expect(await weeklyUse()).toBeNull();
 });
 
 test('serves the web app for its own addresses, under a strict policy', async () => {

@@ -53,8 +53,8 @@ All under `/api`, JSON, signed-in owner only unless marked open. Errors are `Api
 | GET `/repositories/:id/map` | | `CodeMap` |
 | GET `/repositories/:id/search?q=` | | `SearchHit`; not saved as a lookup |
 | GET `/repositories/:id/components/:componentId` | | `ComponentDetail` |
-| PUT `/repositories/:id/components/:componentId/explanation` | `{ text }` | `Explanation` |
-| POST `/repositories/:id/components/:componentId/explanation/keep` or `/use-claude` | | `Explanation` |
+| PUT `/repositories/:id/components/:componentId/explanation` | `SaveExplanation` | `Explanation` |
+| POST `/repositories/:id/components/:componentId/explanation/keep` or `/use-claude` | `KeepExplanation` for keep | `Explanation` |
 | GET `/repositories/:id/lookups` | | `Lookup[]`, newest first, at most 200 |
 | GET `/settings` | | `Settings` |
 | PUT `/settings/claude` | `{ access, value }` | `Settings`; saves and makes it active |

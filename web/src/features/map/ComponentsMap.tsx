@@ -13,17 +13,19 @@ type Props = {
   map: Pick<CodeMap, 'systems' | 'components' | 'links'>;
   selected?: string | null;
   onPick?: (id: string) => void;
+  /** Where a finished component opens, on a map without a selection. */
+  linkTo?: (id: string) => string;
 };
 
-const toneOf = (component: Component, selected: boolean, near: boolean): Tone => {
+const toneOf = (component: Component, near: boolean): Tone => {
   if (component.state === 'waiting') return 'waiting';
   if (component.state === 'explaining') return 'working';
-  return selected ? 'selected' : near ? 'near' : 'plain';
+  return near ? 'near' : 'plain';
 };
 const detailOf = ({ state, lines }: Component) =>
   state === 'waiting' ? 'Waiting' : state === 'explaining' ? 'Explaining' : `${number(lines)} lines`;
 
-export function ComponentsMap({ map, selected = null, onPick }: Props) {
+export function ComponentsMap({ map, selected = null, onPick, linkTo }: Props) {
   const { shown, hot } = linesFor(map.links, selected);
   const near = new Set([...hot].flatMap((link) => [link.from, link.to]));
   const byId = new Map(map.components.map((component) => [component.id, component]));
@@ -33,7 +35,7 @@ export function ComponentsMap({ map, selected = null, onPick }: Props) {
     items: map.components.filter((component) => component.systemId === system.id),
   }));
   return (
-    <Canvas {...(onPick && { label: 'Components' })}>
+    <Canvas {...((onPick || linkTo) && { label: 'Components' })}>
       {(size) => {
         const layout = layoutComponents(groups, size);
         const systemOf = (id: string) => byId.get(id)?.systemId;
@@ -58,7 +60,9 @@ export function ComponentsMap({ map, selected = null, onPick }: Props) {
                     key={component.id}
                     name={component.name}
                     detail={detailOf(component)}
-                    tone={toneOf(component, component.id === selected, near.has(component.id))}
+                    tone={toneOf(component, near.has(component.id))}
+                    selected={component.id === selected}
+                    to={component.state === 'done' ? linkTo?.(component.id) : undefined}
                     place={sure(layout.boxes.get(component.id))}
                     onPick={
                       onPick &&

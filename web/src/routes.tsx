@@ -2,6 +2,7 @@ import type { RouteObject } from 'react-router-dom';
 import { PageState } from './components/PageState.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { Shell } from './pages/Shell.tsx';
+import { SignOutPage, signOut } from './pages/SignOutPage.tsx';
 
 const Broken = () => (
   <PageState title="This page stopped working">
@@ -21,6 +22,7 @@ export const routes: RouteObject[] = [
         ErrorBoundary: Broken,
         children: [
           { index: true, Component: HomePage },
+          { path: 'signout', action: signOut, Component: SignOutPage },
           {
             path: 'new',
             lazy: async () => ({ Component: (await import('./pages/ChoosePage.tsx')).ChoosePage }),

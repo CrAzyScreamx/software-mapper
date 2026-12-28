@@ -302,13 +302,40 @@ test("an owner's words are what is found and answered", async () => {
     .select()
     .from(components)
     .where(and(eq(components.repositoryId, maps.shop), eq(components.name, 'Email')));
-  await saveOwnText(db, maps.shop, email?.id ?? '', 'The carrier pigeon desk: birds take the letters.');
+  await saveOwnText(db, maps.shop, email?.id ?? '', {
+    text: 'The carrier pigeon desk: birds take the letters.',
+    version: email?.codeHash ?? '',
+  });
   await indexComponent(db, email?.id ?? '');
   const { answer } = await answerQuestion(db, maps.shop, 'Where are the carrier pigeons?');
   expect(answer).toMatchObject({
     name: 'Email',
-    explanation: expect.stringContaining('pigeon desk') as string,
+    explanation: 'The carrier pigeon desk: birds take the letters.',
   });
+
+  // An answer says so when its text is about older code, or about code that is gone.
+  const ask = async () => (await answerQuestion(db, maps.shop, 'Where are the carrier pigeons?')).answer;
+  const mail = eq(files.componentId, email?.id ?? '');
+  await db.update(files).set({ hash: 'newer' }).where(mail);
+  await db.transaction((tx) => refreshComponents(tx, maps.shop));
+  expect((await ask())?.explanation).toMatch(/^The code changed after this was written.*\nThe carrier/);
+  await db.delete(files).where(mail);
+  await db.transaction((tx) => refreshComponents(tx, maps.shop));
+  const gone = await ask();
+  expect(gone?.explanation).toMatch(/^The code of this component is gone.*\nThe carrier/);
+  expect(gone?.snippets).toEqual([]);
+});
+
+test('a text cut through an emoji is still answered', async () => {
+  const [cart] = await db
+    .select()
+    .from(components)
+    .where(and(eq(components.repositoryId, maps.shop), eq(components.name, 'Cart')));
+  const text = `Zebra crossing. ${'x'.repeat(3983)}😀 end`;
+  await saveOwnText(db, maps.shop, cart?.id ?? '', { text, version: cart?.codeHash ?? '' });
+  await indexComponent(db, cart?.id ?? '');
+  const { answer } = await answerQuestion(db, maps.shop, 'zebra\0crossing');
+  expect(answer?.explanation).toHaveLength(4000);
 });
 
 test('code cannot close its own code block in the answer', () => {

@@ -1,11 +1,21 @@
-import type { Build, CodeMap, ComponentDetail, Explanation, Snippet } from 'shared/api';
-import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import type {
+  Build,
+  CodeMap,
+  ComponentDetail,
+  Explanation,
+  KeepExplanation,
+  SaveExplanation,
+  Snippet,
+} from 'shared/api';
+import { and, asc, count, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../db/client.ts';
 import { components, connections, files, repositories, symbols, systems } from '../db/schema.ts';
-import { newestBuild } from '../jobs/queue.ts';
+import { isWaiting, newestBuild } from '../jobs/queue.ts';
 import { toRepository } from '../repositories/service.ts';
+import { NO_EXPLANATION } from './explain.ts';
 import { mainFirst, readLinks, readOutside } from './links.ts';
+import { NO_CODE } from './store.ts';
 
 const SNIPPET_LINES = 40;
 
@@ -55,14 +65,21 @@ export async function readCodeMap(db: Db, repositoryId: string): Promise<CodeMap
 export async function readBuild(db: Db, repositoryId: string): Promise<Build> {
   const build = await newestBuild(db, repositoryId);
   if (!build) throw new HTTPException(404, { message: 'This repository has no build.' });
+  const [misread] = await db
+    .select({ files: count() })
+    .from(files)
+    .where(and(eq(files.repositoryId, repositoryId), eq(files.misread, true)));
   const { state, percent, spent, limit, minutesLeft, weeklyUse, error } = build;
+  const waiting = await isWaiting(db, repositoryId);
   return {
-    state,
-    percent,
+    state: waiting ? 'queued' : state,
+    // A finished build says nothing about the update that waits.
+    percent: waiting && state === 'done' ? 0 : percent,
     spent,
     limit,
     minutesLeft,
     weeklyUse,
+    misreadFiles: misread?.files ?? 0,
     error,
     map: await readMap(db, repositoryId),
   };
@@ -70,14 +87,18 @@ export async function readBuild(db: Db, repositoryId: string): Promise<Build> {
 
 type ComponentRow = typeof components.$inferSelect;
 
-const toExplanation = (row: ComponentRow): Explanation => ({
-  text: row.ownerText ?? row.explanation,
-  writtenBy: row.ownerText === null ? 'claude' : 'owner',
-  suggestion:
-    row.ownerText !== null && row.ownerSawHash !== row.explainedHash && row.explanation
-      ? row.explanation
-      : null,
-});
+const toExplanation = (row: ComponentRow): Explanation => {
+  const codeChanged =
+    row.ownerText !== null && (row.ownerSawHash !== row.codeHash || row.codeHash === NO_CODE);
+  const upToDate = row.explainedHash === row.codeHash && row.explanation !== NO_EXPLANATION;
+  return {
+    text: row.ownerText ?? row.explanation,
+    writtenBy: row.ownerText === null ? 'claude' : 'owner',
+    codeChanged,
+    suggestion: codeChanged && upToDate && row.explanation ? row.explanation : null,
+    version: row.codeHash ?? '',
+  };
+};
 
 const missing = (): HTTPException => new HTTPException(404, { message: 'This component is not on the map.' });
 
@@ -181,16 +202,21 @@ export const saveOwnText = (
   db: Db,
   repositoryId: string,
   componentId: string,
-  text: string,
+  { text, version }: SaveExplanation,
 ): Promise<Explanation> =>
   change(db, repositoryId, componentId, {
-    ownerText: text,
-    ownerSawHash: sql`${components.explainedHash}`,
+    // Postgres can't store a zero character.
+    ownerText: text.replaceAll('\0', ''),
+    ownerSawHash: version,
     ownerEditedAt: new Date(),
   });
 
-export const keepOwnText = (db: Db, repositoryId: string, componentId: string): Promise<Explanation> =>
-  change(db, repositoryId, componentId, { ownerSawHash: sql`${components.explainedHash}` });
+export const keepOwnText = (
+  db: Db,
+  repositoryId: string,
+  componentId: string,
+  { version }: KeepExplanation,
+): Promise<Explanation> => change(db, repositoryId, componentId, { ownerSawHash: version });
 
 export const useClaudeText = (db: Db, repositoryId: string, componentId: string): Promise<Explanation> =>
   change(db, repositoryId, componentId, { ownerText: null, ownerSawHash: null, ownerEditedAt: null });

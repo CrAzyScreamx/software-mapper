@@ -8,24 +8,13 @@ import { Canvas } from './Canvas.tsx';
 import { layoutSystems } from './layout.ts';
 import { Lines } from './Lines.tsx';
 import { linesFor, systemLinks } from './links.ts';
-import { routeLinks, type Route } from './routes.ts';
+import { labelAt, routeLinks } from './routes.ts';
 import { sure } from '../../lib/sure.ts';
 
 type Props = {
   map: Pick<CodeMap, 'systems' | 'components' | 'links'>;
   selected: string | null;
   onPick: (systemId: string) => void;
-};
-
-/** Above the last stretch, or beside it when the line runs straight up or down. */
-const labelAt = ({ points }: Route) => {
-  const [a, b] = [sure(points.at(-2)), sure(points.at(-1))];
-  const upright = a[0] === b[0];
-  return {
-    left: (a[0] + b[0]) / 2,
-    top: (a[1] + b[1]) / 2,
-    transform: upright ? 'translate(60%, -50%)' : 'translate(-50%, -115%)',
-  };
 };
 
 export function SystemsMap({ map, selected, onPick }: Props) {
@@ -42,7 +31,7 @@ export function SystemsMap({ map, selected, onPick }: Props) {
       {(size) => {
         const layout = layoutSystems(
           map.systems.map((system) => system.id),
-          (13.5 + most * 1.8) * size.em,
+          (15.2 + most * 1.8) * size.em,
           size,
         );
         const routes = routeLinks(shown, layout, size.em, 2.2);
@@ -64,6 +53,7 @@ export function SystemsMap({ map, selected, onPick }: Props) {
                     key={system.id}
                     component="button"
                     type="button"
+                    lang="en"
                     aria-pressed={on}
                     onClick={() => {
                       onPick(system.id);
@@ -88,7 +78,11 @@ export function SystemsMap({ map, selected, onPick }: Props) {
                     }}
                     style={{ left: x, top: y, width: w, height: h }}
                   >
-                    <Box component="span" sx={{ fontWeight: 650, fontSize: '1.1em' }}>
+                    <Box
+                      component="span"
+                      title={system.name}
+                      sx={{ fontWeight: 650, fontSize: '1.1em', ...clamp(2), flex: 'none', hyphens: 'auto' }}
+                    >
                       {system.name}
                     </Box>
                     <Box
@@ -143,7 +137,7 @@ export function SystemsMap({ map, selected, onPick }: Props) {
                       color: color.light,
                       pointerEvents: 'none',
                     }}
-                    style={labelAt(route)}
+                    style={labelAt(route, layout.gutter)}
                   >
                     <Hidden>Connections: </Hidden>
                     {counts.get(`${route.link.from}|${route.link.to}`)}

@@ -81,6 +81,10 @@ export async function createFakeGitHub(
     account: OWNER.id,
     /** False until the owner chose repositories for the new app. */
     installed: true,
+    /** Its number. Another one stands for an app that was removed and installed again. */
+    installation: 5,
+    /** Repositories whose details GitHub refuses. */
+    blocked: [] as string[],
     /** Tokens asked for, as GitHub got them. */
     tokenRequests: [] as unknown[],
     down: false,
@@ -139,15 +143,27 @@ export async function createFakeGitHub(
     if (path === '/user' && bearer === 'stranger-user-token') return STRANGER;
     if (path.startsWith('/app/installations')) {
       if (!isAppToken(bearer)) return undefined;
-      if (path === '/app/installations') return fake.installed ? [{ id: 5, suspended_at: null }] : [];
+      if (path === '/app/installations')
+        return fake.installed ? [{ id: fake.installation, suspended_at: null }] : [];
+      if (path !== `/app/installations/${fake.installation}/access_tokens`) return undefined;
       fake.tokenRequests.push(JSON.parse(body));
       return { token: CLONE_TOKEN };
     }
     if (bearer !== CLONE_TOKEN) return undefined;
-    if (path === '/installation/repositories') return { repositories: names.map(describe) };
+    if (path === '/installation/repositories') {
+      const unknown = fake.blocked.filter((name) => !names.includes(name));
+      const listed = unknown.map((name, at) => ({
+        id: 100 + at,
+        full_name: name,
+        default_branch: 'main',
+        pushed_at: '2026-01-01T00:00:00Z',
+      }));
+      return { repositories: [...names.map(describe), ...listed] };
+    }
     const name = names.find((one) => path === `/repos/${one}` || path.startsWith(`/repos/${one}/`));
     if (name === undefined) return undefined;
     const rest = path.slice(`/repos/${name}`.length);
+    if (fake.blocked.includes(name)) return undefined;
     if (rest === '') return describe(name);
     if (rest === '/commits/HEAD') return { sha: git(name, 'rev-parse', 'HEAD') };
     if (rest === '/languages') return languagesOf(name);

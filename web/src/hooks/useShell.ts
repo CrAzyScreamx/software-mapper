@@ -5,6 +5,10 @@ export type ShellContext = { repositories: Repository[]; reloadRepositories: () 
 
 export const useShell = () => useOutletContext<ShellContext>();
 
+/** Changes when a build or update starts or ends, so that a page reads its part of the map again. */
+export const versionOf = (repository: Repository | undefined) =>
+  repository && `${repository.mappedAt} ${repository.status}`;
+
 /** The repository in the address. `repository` is undefined when it doesn't exist. */
 export function useRepository() {
   const shell = useShell();

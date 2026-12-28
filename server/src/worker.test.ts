@@ -185,7 +185,48 @@ test.each([
   await until('stopped');
   await stop?.();
   await continueBuild(db, id);
-  expect((await allBuilds())[0]).toMatchObject({ state: 'reading', limit: expected, spent: 0 });
+  expect((await allBuilds())[0]).toMatchObject({ state: 'queued', limit: expected, spent: 0 });
+});
+
+test('an update that GitHub was down for shows why, and starts again by itself', async () => {
+  await start({ build: finishes() });
+  await until('ready');
+  await stop?.();
+  vi.mocked(copyRepository).mockReset();
+  github.down = true;
+  const next = 'c'.repeat(40);
+  await noteCommit(db, id, next);
+  const update = finishes();
+  await start({ update });
+  for (const attempts of [1, 2]) {
+    await vi.waitFor(async () => {
+      expect(await db.select().from(jobs).where(eq(jobs.kind, 'update'))).toMatchObject([
+        { status: 'queued', attempts },
+      ]);
+    }, 30_000);
+    // The reason is there while the next try waits.
+    expect((await allBuilds())[1]).toMatchObject({
+      state: 'queued',
+      error: expect.stringContaining('refused') as string,
+    });
+    await db.update(jobs).set({ runAfter: sql`now()` });
+  }
+  await until('failed');
+  expect((await allBuilds())[1]).toMatchObject({ kind: 'update', state: 'failed' });
+
+  github.down = false;
+  head = github.commit('down.ts', '1');
+  copyQuickly();
+  await db.update(repositories).set({ latestCommit: head });
+  await checkForCommits(db);
+  expect((await repository())?.status).toBe('failed');
+  await db.update(jobs).set({ leaseUntil: sql`now() - interval '11 minutes'` });
+  await checkForCommits(db);
+  await vi.waitFor(async () => {
+    expect(await repository()).toMatchObject({ status: 'ready', mappedCommit: head });
+  }, 30_000);
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(await allBuilds()).toHaveLength(2);
 });
 
 test('a failing job is tried three times, then the owner sees why', async () => {

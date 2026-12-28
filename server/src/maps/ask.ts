@@ -80,10 +80,18 @@ export async function ask<Output>(
     const parsed = answer.outcome === 'answered' ? schema.safeParse(answer.output) : null;
     // A refused key costs nothing, even when Claude Code reports no price for it.
     const cost = answer.cost ?? (answer.outcome === 'refused' ? 0 : null);
-    await db.transaction(async (tx) => {
-      await settle(tx, buildId, highest, cost, access.access === 'subscription' ? answer.weeklyUse : null);
-      if (parsed?.success) await save(tx, parsed.data);
-    });
+    const pay = (tx: Tx): Promise<void> =>
+      settle(tx, buildId, highest, cost, access.access === 'subscription' ? answer.weeklyUse : null);
+    await db
+      .transaction(async (tx) => {
+        await pay(tx);
+        if (parsed?.success) await save(tx, parsed.data);
+      })
+      .catch(async (error: unknown) => {
+        // The call was paid for, whether or not its result could be saved.
+        await db.transaction(pay);
+        throw error;
+      });
     if (parsed?.success) return true;
     if (answer.outcome === 'usedUp')
       throw new LimitReached(`Claude's own limit is reached: ${answer.message}`);

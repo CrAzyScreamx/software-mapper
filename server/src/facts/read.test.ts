@@ -1,9 +1,10 @@
 import { mkdir, readFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { linesPerFolder, listPaths } from './files.ts';
+import { linesPerFolder, listPaths, readSources } from './files.ts';
 import { readFacts } from './read.ts';
 import type { Facts } from './read.ts';
+import { readApart } from './reader.ts';
 import { writeFiles, writeSample } from './samples/write.ts';
 
 const place = (facts: Facts, path: string, symbol: number | null): string => {
@@ -87,4 +88,55 @@ test('only real code files are read, and links are never followed', async () => 
     { path: '.', lines: 1 },
   ]);
   expect((await listPaths(dir)).filter((p) => /env|pem|secrets|private/.test(p))).toEqual([]);
+});
+
+test('a file that cannot be opened is counted, and the rest is read', async () => {
+  const dir = await writeFiles({ 'a.ts': 'export const a = 1;' });
+  const sources = await readSources(dir, ['a.ts', 'gone.ts']);
+  expect(sources.map(({ path, code }) => [path, code !== ''])).toEqual([
+    ['a.ts', true],
+    ['gone.ts', false],
+  ]);
+  await expect(readSources(`${dir}-none`, ['a.ts'])).rejects.toThrow();
+});
+
+test('names that hold a key, very long names and strange settings do no harm', async () => {
+  const key = ['gh', 'p_q8Zr2LmX0vTn5KcW7yBd3HsJ9fGa4PeU12'].join('');
+  const dir = await writeFiles({
+    [`${key}/a.ts`]: 'export const a = 1;',
+    [`${key}.ts`]: 'export const a = 1;',
+    'b.ts': `import x from '${'p'.repeat(4000)}';\nexport const b = x;`,
+    'package.json': `{"name":"x","exports":${'['.repeat(20_000)}${']'.repeat(20_000)}}`,
+    'web/package.json': `{"name":"y"}${'"\\'.repeat(100_000)}`,
+    'blank.ts': `${'\n'.repeat(120_000)}export const c = 1;`,
+  });
+  const started = performance.now();
+  const facts = await readFacts(dir);
+  expect(performance.now() - started).toBeLessThan(5000);
+  expect(facts.files.map((file) => file.path)).toEqual(['b.ts', 'blank.ts']);
+  expect(facts.files[0]?.outside).toEqual(['p'.repeat(200)]);
+});
+
+describe('reading in a thread of its own', () => {
+  const slow = { 'a.ts': 'export function a() {}', 'slow.ts': `${'{'.repeat(100)}\n`.repeat(1000) };
+
+  test('a file that takes too long is marked, and the server goes on meanwhile', async () => {
+    const dir = await writeFiles(slow);
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 20);
+    const facts = await readApart('facts', dir, undefined, 1500);
+    clearInterval(timer);
+    expect(facts.files.map(({ path, misread, lines }) => [path, misread, lines])).toEqual([
+      ['a.ts', false, 1],
+      ['slow.ts', true, 0],
+    ]);
+    expect(ticks).toBeGreaterThan(20);
+  });
+
+  test('stopping ends it at once', async () => {
+    const dir = await writeFiles(slow);
+    const started = Date.now();
+    await expect(readApart('facts', dir, AbortSignal.timeout(500))).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
 });

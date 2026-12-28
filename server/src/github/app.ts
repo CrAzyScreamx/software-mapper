@@ -1,10 +1,13 @@
 import { createPrivateKey, randomBytes, sign } from 'node:crypto';
+import { BlockList, isIP } from 'node:net';
+import { eq } from 'drizzle-orm';
+import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import type { Db } from '../db/client.ts';
 import { decrypt, encrypt } from '../db/encryption.ts';
-import { githubApp } from '../db/schema.ts';
+import { githubApp, repositories } from '../db/schema.ts';
 import { env } from '../env.ts';
-import { callGitHub } from './client.ts';
+import { callGitHub, GitHubError } from './client.ts';
 
 export type App = {
   slug: string;
@@ -26,12 +29,33 @@ const created = z.object({
   owner: z.object({ id: z.number().int(), login: z.string(), type: z.string() }),
 });
 
+const PRIVATE = new BlockList();
+for (const [network, bits] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+] as const)
+  PRIVATE.addSubnet(network, bits);
+PRIVATE.addAddress('::1', 'ipv6');
+PRIVATE.addSubnet('fc00::', 7, 'ipv6');
+PRIVATE.addSubnet('fe80::', 10, 'ipv6');
+
+/** False for addresses that only work on this computer or in a home network. */
+export function isPublic(hostname: string): boolean {
+  const address = hostname.replace(/^\[|\]$/g, '');
+  const version = isIP(address);
+  if (version !== 0) return !PRIVATE.check(address, version === 6 ? 'ipv6' : 'ipv4');
+  return hostname.includes('.') && !/\.(?:local|localhost)$/.test(hostname);
+}
+
 /** What GitHub needs to create the app: read access to code, and pushes if it can reach this server. */
 export function appManifest(): string {
-  const { hostname } = new URL(env.PUBLIC_URL);
   // GitHub refuses the whole app if its webhook address isn't public. Then only the 15-minute check runs.
-  const reachable =
-    !['localhost', '127.0.0.1', '[::1]'].includes(hostname) && !hostname.endsWith('.localhost');
+  const reachable = isPublic(new URL(env.PUBLIC_URL).hostname);
   return JSON.stringify({
     // App names are unique across GitHub.
     name: `Software Mapper ${randomBytes(4).toString('hex')}`,
@@ -121,6 +145,28 @@ export async function installationToken(db: Db, installationId: number, githubId
   return token;
 }
 
+/**
+ * A token to read the code of one repository. If the app was removed and installed again, its installation has a new id,
+ * which is looked up and kept.
+ */
+export async function codeToken(
+  db: Db,
+  { githubId, installationId }: { githubId: number; installationId: number },
+): Promise<string> {
+  try {
+    return await installationToken(db, installationId, githubId);
+  } catch (error) {
+    if (!(error instanceof GitHubError) || error.status !== 404) throw error;
+    const found = (await listRepositories(db)).find((one) => one.githubId === githubId);
+    if (found === undefined || found.installationId === installationId) throw error;
+    await db
+      .update(repositories)
+      .set({ installationId: found.installationId })
+      .where(eq(repositories.githubId, githubId));
+    return installationToken(db, found.installationId, githubId);
+  }
+}
+
 /** GitHub allows no other characters, and these are safe in an address and as a command argument. */
 const repositorySchema = z.object({
   id: z.number().int(),
@@ -161,13 +207,13 @@ export async function listRepositories(db: Db): Promise<GitHubRepository[]> {
   for (const installation of installations.filter((one) => one.suspended_at == null)) {
     const token = await installationToken(db, installation.id);
     for (let page = 1; ; page++) {
-      const { repositories } = await callGitHub(
+      const { repositories: part } = await callGitHub(
         `/installation/repositories?per_page=${PER_PAGE}&page=${page}`,
         z.object({ repositories: z.array(repositorySchema) }),
         { token },
       );
-      found.push(...repositories.map((one) => toRepository(one, installation.id)));
-      if (repositories.length < PER_PAGE) break;
+      found.push(...part.map((one) => toRepository(one, installation.id)));
+      if (part.length < PER_PAGE) break;
     }
   }
   return found;
@@ -179,7 +225,8 @@ export async function readRepository(
   known: { githubId: number; installationId: number; name: string },
 ): Promise<GitHubRepository> {
   const repository = await callGitHub(`/repos/${known.name}`, repositorySchema, { token });
-  if (repository.id !== known.githubId) throw new Error(`${known.name} is now another repository on GitHub.`);
+  if (repository.id !== known.githubId)
+    throw new HTTPException(409, { message: `${known.name} is now another repository on GitHub.` });
   return toRepository(repository, known.installationId);
 }
 

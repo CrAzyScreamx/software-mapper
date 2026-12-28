@@ -26,7 +26,7 @@ test('connections link by id, and a component that left the map is plain text', 
     // The same name twice, so a link by name would be wrong.
     components: [component('a', 'Utils'), component('b', 'Utils')],
     links: [],
-    files: [],
+    files: ['main', 'other'].map((id) => ({ id, componentId: 'a', path: id, lines: 1 })),
   };
   const lookup: Lookup = {
     id: '1',
@@ -38,7 +38,7 @@ test('connections link by id, and a component that left the map is plain text', 
       explanation: 'Text.',
       uses: [{ id: 'b', name: 'Utils' }],
       usedBy: [{ id: 'gone', name: 'Old part' }],
-      snippets: [],
+      snippets: [{ fileId: 'other', path: 'other', startLine: 1, code: '' }],
     },
     closest: null,
   };
@@ -48,5 +48,6 @@ test('connections link by id, and a component that left the map is plain text', 
     </MemoryRouter>,
   );
   expect(screen.getByRole('link', { name: 'Utils' }).getAttribute('href')).toMatch(/\/b$/);
+  expect(screen.getByRole('link', { name: 'Show on map' }).getAttribute('href')).toMatch(/files.*file=other/);
   expect(screen.getByText('Old part').closest('a')).toBeNull();
 });

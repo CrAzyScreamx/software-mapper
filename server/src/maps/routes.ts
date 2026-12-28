@@ -8,9 +8,17 @@ import { keepOwnText, readBuild, readCodeMap, readComponent, saveOwnText, useCla
 
 const one = validate('param', z.object({ id: z.uuid() }));
 const component = validate('param', z.object({ id: z.uuid(), componentId: z.uuid() }));
+const version = z.string().max(100);
 const ownText = validate(
   'json',
-  z.object({ text: z.string().trim().min(1, 'Write an explanation.').max(10_000) }),
+  z.object({
+    text: z
+      .string()
+      .trim()
+      .min(1, 'Write an explanation.')
+      .max(10_000, 'An explanation can have at most 10,000 characters.'),
+    version,
+  }),
 );
 
 /** Search follows an edit. If that fails the edit is still saved, and the next build repairs the search. */
@@ -40,14 +48,19 @@ export const mapRoutes = (db: Db) =>
     })
     .put('/:id/components/:componentId/explanation', component, ownText, async (c) => {
       const { id, componentId } = c.req.valid('param');
-      const saved = await saveOwnText(db, id, componentId, c.req.valid('json').text);
+      const saved = await saveOwnText(db, id, componentId, c.req.valid('json'));
       await reindex(db, componentId);
       return c.json(saved);
     })
-    .post('/:id/components/:componentId/explanation/keep', component, async (c) => {
-      const { id, componentId } = c.req.valid('param');
-      return c.json(await keepOwnText(db, id, componentId));
-    })
+    .post(
+      '/:id/components/:componentId/explanation/keep',
+      component,
+      validate('json', z.object({ version })),
+      async (c) => {
+        const { id, componentId } = c.req.valid('param');
+        return c.json(await keepOwnText(db, id, componentId, c.req.valid('json')));
+      },
+    )
     .post('/:id/components/:componentId/explanation/use-claude', component, async (c) => {
       const { id, componentId } = c.req.valid('param');
       const saved = await useClaudeText(db, id, componentId);

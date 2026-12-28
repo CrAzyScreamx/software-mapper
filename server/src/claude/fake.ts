@@ -44,6 +44,10 @@ export async function fakeClaude(
 }
 
 async function main(): Promise<void> {
+  if (process.argv.includes('--version')) {
+    console.log(process.env.FAKE_VERSION ?? '2.1.299 (Claude Code)');
+    return;
+  }
   let input = '';
   for await (const part of process.stdin) input += String(part);
   const flag = (name: string): string => process.argv[process.argv.indexOf(name) + 1] ?? '';

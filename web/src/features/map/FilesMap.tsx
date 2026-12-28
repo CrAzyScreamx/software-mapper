@@ -17,12 +17,14 @@ type Props = {
   map: Pick<CodeMap, 'systems' | 'components' | 'links' | 'files'>;
   component: Component;
   selectedFile: string | null;
+  /** Focus the selected file, because the box that opened this component is gone. */
+  takeFocus: boolean;
   onPickFile: (id: string) => void;
   onPickComponent: (id: string) => void;
 };
 
 /** Only the selected component is open. Its neighbors stay closed at the sides. */
-export function FilesMap({ map, component, selectedFile, onPickFile, onPickComponent }: Props) {
+export function FilesMap({ map, component, selectedFile, takeFocus, onPickFile, onPickComponent }: Props) {
   const [showAll, setShowAll] = useState(false);
   const all = map.files.filter((file) => file.componentId === component.id);
   const names = shortNames(all.map((file) => file.path));
@@ -129,7 +131,10 @@ export function FilesMap({ map, component, selectedFile, onPickFile, onPickCompo
                   name={sure(names[i])}
                   title={file.path}
                   detail={`${number(file.lines)} lines`}
-                  tone={file.id === selectedFile ? 'selected' : 'plain'}
+                  tone="plain"
+                  selected={file.id === selectedFile}
+                  // Also the first of the files that take the place of "Show all".
+                  autoFocus={(takeFocus && file.id === selectedFile) || (showAll && i === FIRST_FILES)}
                   place={{
                     x: width * 0.38,
                     y: header + i * step + (step - boxHeight) / 2,

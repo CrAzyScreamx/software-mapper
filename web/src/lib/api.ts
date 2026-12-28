@@ -1,6 +1,9 @@
 import type { ApiError } from 'shared/api';
 
+/** The owner signed out here. */
 export const SIGNED_OUT = 'mapper:signed-out';
+/** The server no longer knows this browser, for example after signing out in another tab. */
+export const SESSION_ENDED = 'mapper:session-ended';
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
@@ -16,7 +19,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   } catch {
     throw new Error('Can’t reach the server. Check that it is running.');
   }
-  if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
+  if (response.status === 401) window.dispatchEvent(new Event(SESSION_ENDED));
   if (!response.ok) {
     const answer = (await response.json().catch(() => null)) as ApiError | null;
     throw new Error(answer?.error ?? 'Something went wrong on the server. Try again.');

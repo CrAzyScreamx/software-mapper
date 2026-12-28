@@ -10,7 +10,7 @@ import { Problem } from '../../components/Problem.tsx';
 import { Segments } from '../../components/Segments.tsx';
 import { useAction } from '../../hooks/useAction.ts';
 import { api } from '../../lib/api.ts';
-import { longDate } from '../../lib/format.ts';
+import { longDate, weekly } from '../../lib/format.ts';
 import { color } from '../../lib/palette.ts';
 import { mono } from '../../theme.ts';
 import { Note, Section } from './Section.tsx';
@@ -95,7 +95,7 @@ type Props = { settings: Settings; onChange: (settings: Settings, note: string) 
 export function ClaudeSection({ settings, onChange }: Props) {
   const { claude } = settings;
   const [view, setView] = useState<ClaudeAccess>(claude.active ?? 'apiKey');
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clear } = useAction();
   const state = stateText(claude, view);
   const activate = () => {
     run(async () => {
@@ -112,7 +112,10 @@ export function ClaudeSection({ settings, onChange }: Props) {
           label="How Claude is paid for"
           value={view}
           options={{ apiKey: 'API key', subscription: 'Claude subscription' }}
-          onChange={setView}
+          onChange={(next) => {
+            clear();
+            setView(next);
+          }}
         />
       </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: '1rem', minHeight: '2.3rem', mb: '.8rem' }}>
@@ -124,6 +127,9 @@ export function ClaudeSection({ settings, onChange }: Props) {
         )}
       </Box>
       <Problem>{error}</Problem>
+      {view === 'subscription' && claude.active === view && claude.weeklyUse !== null && (
+        <Note>{weekly(claude.weeklyUse)}.</Note>
+      )}
       {view === 'subscription' && (
         <Note>
           Run{' '}

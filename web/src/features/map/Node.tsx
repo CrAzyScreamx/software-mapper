@@ -1,18 +1,22 @@
 import Box from '@mui/material/Box';
 import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { clamp } from '../../lib/clamp.ts';
 import { color } from '../../lib/palette.ts';
 
-export type Tone = 'plain' | 'near' | 'selected' | 'waiting' | 'working';
+export type Tone = 'plain' | 'near' | 'waiting' | 'working';
 
 type Props = {
   name: string;
   detail: string;
   title?: string;
   tone: Tone;
+  selected?: boolean;
   place: { x: number; y: number; w: number; h: number };
-  /** Left out when the box is only a picture. */
+  /** Without `onPick` and `to`, the box is only a picture. */
   onPick?: (() => void) | undefined;
+  to?: string | undefined;
+  autoFocus?: boolean;
 };
 
 /** Arrow keys move to the closest box in that direction. */
@@ -20,13 +24,13 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>) {
   const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[
     event.key
   ];
-  const here = (event.target as HTMLElement).closest('button');
+  const here = (event.target as HTMLElement).closest<HTMLElement>('button, a');
   if (!direction || !here || event.ctrlKey || event.metaKey || event.altKey) return;
   const [dx, dy] = direction as [number, number];
   const at = here.getBoundingClientRect();
   let best: HTMLElement | null = null;
   let least = Infinity;
-  for (const box of event.currentTarget.querySelectorAll<HTMLElement>('button')) {
+  for (const box of event.currentTarget.querySelectorAll<HTMLElement>('button, a')) {
     const to = box.getBoundingClientRect();
     const [x, y] = [
       to.left + to.width / 2 - at.left - at.width / 2,
@@ -41,8 +45,17 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>) {
   best.focus();
 }
 
-export function Node({ name, detail, title, tone, place, onPick }: Props) {
-  const selected = tone === 'selected';
+export function Node({
+  name,
+  detail,
+  title,
+  tone,
+  selected = false,
+  place,
+  onPick,
+  to,
+  autoFocus = false,
+}: Props) {
   const quiet = tone === 'waiting' || tone === 'working';
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -55,8 +68,9 @@ export function Node({ name, detail, title, tone, place, onPick }: Props) {
   return (
     <Box
       ref={ref}
-      component={onPick ? 'button' : 'div'}
-      {...(onPick && { type: 'button', onClick: onPick, 'aria-pressed': selected })}
+      component={onPick ? 'button' : to ? Link : 'div'}
+      {...(to && { to })}
+      {...(onPick && { type: 'button', onClick: onPick, 'aria-pressed': selected, autoFocus })}
       title={title ?? name}
       lang="en"
       sx={{
@@ -67,6 +81,7 @@ export function Node({ name, detail, title, tone, place, onPick }: Props) {
         justifyContent: 'center',
         p: '0 .75rem',
         font: 'inherit',
+        textDecoration: 'none',
         lineHeight: 1.4,
         textAlign: 'left',
         overflow: 'hidden',
@@ -74,7 +89,10 @@ export function Node({ name, detail, title, tone, place, onPick }: Props) {
         border: `1px ${quiet ? 'dashed' : 'solid'} ${border}`,
         background: selected ? color.accent : quiet ? color.zone : color.dark,
         color: selected ? color.on : quiet ? color.light : color.ink,
-        ...(onPick && { cursor: 'pointer', '&[aria-pressed="false"]:hover': { borderColor: color.light } }),
+        ...((onPick || to) && {
+          cursor: 'pointer',
+          '&:not([aria-pressed="true"]):hover': { borderColor: color.light },
+        }),
       }}
       style={{ left: place.x, top: place.y, width: place.w, height: place.h }}
     >

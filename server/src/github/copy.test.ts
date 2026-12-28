@@ -2,6 +2,7 @@ import * as childProcess from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
+import { repositories } from '../db/schema.ts';
 import { testDb } from '../db/testing.ts';
 import { copyRepository } from './copy.ts';
 import { CLONE_TOKEN, connectFakeApp } from './fake.ts';
@@ -70,6 +71,31 @@ test('removes the copy when the work on it fails, or is stopped halfway', async 
   const unused = vi.fn();
   await expect(copyRepository(db, shop, stopped.signal, unused)).rejects.toThrow('aborted');
   expect(unused).not.toHaveBeenCalled();
+});
+
+test('finds the app again after it was removed and installed anew', async () => {
+  await db.insert(repositories).values({ ...shop, slug: 'shop', defaultBranch: 'main', status: 'ready' });
+  github.installation = 6;
+  try {
+    await copyRepository(db, shop, never, () => Promise.resolve());
+    expect(await db.select().from(repositories)).toMatchObject([{ installationId: 6 }]);
+  } finally {
+    github.installation = 5;
+  }
+});
+
+test('a repository without commits is refused with a clear reason', async () => {
+  const real = await vi.importActual<typeof childProcess>('node:child_process');
+  vi.mocked(childProcess.spawn).mockImplementation(((command: string, args: string[], options: object) =>
+    real.spawn(
+      command,
+      args.includes('rev-parse') ? ['rev-parse', '--verify', 'nothing'] : args,
+      options,
+    )) as typeof childProcess.spawn);
+  await expect(copyRepository(db, shop, never, () => Promise.resolve())).rejects.toMatchObject({
+    status: 409,
+    message: 'This repository has no code yet.',
+  });
 });
 
 test('refuses another repository that took over the name', async () => {

@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, gt, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { builds } from '../db/schema.ts';
 import { addSpending, getMonth } from '../settings/service.ts';
@@ -52,10 +52,22 @@ export async function settle(
   await addSpending(tx, cost ?? highest);
 }
 
-/** Money still held belongs to calls that were cut off by a crash. They may have been paid, so they count. */
-export async function settleLost(db: Db, buildId: string): Promise<void> {
+/**
+ * Money still held belongs to calls that were cut off by a crash. They may have been paid, so they count.
+ * Only call it while no call is under way: for one repository, or for all of them when the server starts.
+ */
+export async function settleLost(db: Db, repositoryId?: string): Promise<void> {
   await db.transaction(async (tx) => {
-    const [build] = await tx.select().from(builds).where(eq(builds.id, buildId)).for('update');
-    if (build && build.reserved > 0) await settle(tx, buildId, build.reserved, null, null);
+    const lost = await tx
+      .select({ id: builds.id, reserved: builds.reserved })
+      .from(builds)
+      .where(
+        and(
+          gt(builds.reserved, 0),
+          repositoryId === undefined ? undefined : eq(builds.repositoryId, repositoryId),
+        ),
+      )
+      .for('update');
+    for (const { id, reserved } of lost) await settle(tx, id, reserved, null, null);
   });
 }

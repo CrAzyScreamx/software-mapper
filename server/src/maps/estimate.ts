@@ -1,7 +1,8 @@
 import type { Estimate } from 'shared/api';
 import { usualPrice } from '../claude/price.ts';
-import { linesPerFolder, listPaths, readSources } from '../facts/files.ts';
+import { linesPerFolder } from '../facts/files.ts';
 import { isTest } from '../facts/read.ts';
+import { readApart } from '../facts/reader.ts';
 import { CODE_CHARACTERS, TEST_CHARACTERS } from './explain.ts';
 import { makeUnits } from './group.ts';
 
@@ -36,7 +37,7 @@ function price(code: Size, tests: Size): number {
 
 /** From a real copy. Reads the files, asks Claude nothing. */
 export async function estimateBuild(dir: string): Promise<Pick<Estimate, 'lines' | 'cost' | 'folders'>> {
-  const sources = await readSources(dir, await listPaths(dir));
+  const sources = (await readApart('sources', dir)).filter((file) => file.code);
   const units = makeUnits(sources);
   const size = (tests: boolean): Size => {
     const files = sources.filter((file) => isTest(file.path) === tests);

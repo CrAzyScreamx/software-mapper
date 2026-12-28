@@ -38,9 +38,8 @@ export function AgentsSection({ repositories, onNote, onCreated }: Props) {
   const [asking, setAsking] = useState(false);
   const [made, setMade] = useState({ repositoryId: '', command: '' });
   const [copied, setCopied] = useState(false);
-  const { busy, error, run } = useAction();
+  const { busy, error, run, clear } = useAction();
   const repository = repositories.find(({ id }) => id === picked) ?? repositories[0];
-  // An answer that arrives after another repository was picked must not show there.
   const command = made.repositoryId === repository?.id ? made.command : '';
   const replaces = command !== '' || !!repository?.hasAgentToken;
   const intro = (
@@ -87,7 +86,10 @@ export function AgentsSection({ repositories, onNote, onCreated }: Props) {
         </Box>
         <NativeSelect
           value={repository.id}
+          // The new token shows only once, so its repository has to stay open until it is there.
+          disabled={busy}
           onChange={(event) => {
+            clear();
             setPicked(event.target.value);
             setMade({ repositoryId: '', command: '' });
             setAsking(false);
@@ -142,7 +144,7 @@ export function AgentsSection({ repositories, onNote, onCreated }: Props) {
         </>
       )}
       {!command && !asking && <Note>The command holds a new token, which is shown only once.</Note>}
-      {!asking && (
+      {(!asking || replaces) && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: '.7rem', mt: '.9rem' }}>
           {command && (
             <Button variant="outlined" onClick={() => void copy()}>
@@ -151,7 +153,6 @@ export function AgentsSection({ repositories, onNote, onCreated }: Props) {
           )}
           <Button
             variant={command ? 'text' : 'outlined'}
-            disabled={busy}
             onClick={() => {
               if (replaces) setAsking(true);
               else create();

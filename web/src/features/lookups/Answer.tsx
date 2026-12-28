@@ -14,18 +14,28 @@ type Props = { repositoryId: string; lookup: Lookup; map: CodeMap | undefined };
 
 export function Answer({ repositoryId, lookup, map }: Props) {
   const { question, answer, closest } = lookup;
-  const open = (id: string, name: string) => (
-    <Button
-      variant="outlined"
-      component={Link}
-      to={paths.component(repositoryId, id)}
-      sx={{ minWidth: 0, flex: '0 1 auto' }}
-    >
-      Open {name}
-    </Button>
-  );
   // The component may be gone since the answer was given.
   const onMap = new Set(map?.components.map(({ id }) => id));
+  const open = (id: string, name: string) =>
+    onMap.has(id) ? (
+      <Button
+        variant="outlined"
+        component={Link}
+        to={paths.component(repositoryId, id)}
+        sx={{ minWidth: 0, flex: '0 1 auto' }}
+      >
+        Open {name}
+      </Button>
+    ) : (
+      map && <Box sx={{ color: color.light }}>{name} is no longer on the map.</Box>
+    );
+  /** The file the agent got first, unless it is the main one, which the component shows anyway. */
+  const viewOf = (component: string, file: string | undefined) => {
+    const files = map?.files.filter(({ componentId }) => componentId === component) ?? [];
+    return file && files.findIndex(({ id }) => id === file) > 0
+      ? { level: 'files' as const, component, file }
+      : { level: 'components' as const, component };
+  };
   const target = ({ id, name }: { id: string; name: string }) => ({
     key: id,
     name,
@@ -58,13 +68,15 @@ export function Answer({ repositoryId, lookup, map }: Props) {
               </Box>
               <Box component="span" sx={{ ml: 'auto', display: 'flex', gap: '.6rem', minWidth: 0 }}>
                 {open(answer.componentId, answer.name)}
-                <Button
-                  variant="outlined"
-                  component={Link}
-                  to={paths.map(repositoryId, { level: 'components', component: answer.componentId })}
-                >
-                  Show on map
-                </Button>
+                {onMap.has(answer.componentId) && (
+                  <Button
+                    variant="outlined"
+                    component={Link}
+                    to={paths.map(repositoryId, viewOf(answer.componentId, answer.snippets[0]?.fileId))}
+                  >
+                    Show on map
+                  </Button>
+                )}
               </Box>
             </Box>
             <Box sx={{ pt: '1.2rem', borderTop: `1px solid ${color.rule}` }}>

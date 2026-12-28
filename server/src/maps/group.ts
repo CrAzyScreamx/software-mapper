@@ -21,20 +21,31 @@ export function makeUnits(files: GroupFile[]): Unit[] {
   if (files.length <= FILES_AS_UNITS) return files.map(({ path, lines }) => ({ path, lines, files: [path] }));
   const total = files.reduce((sum, file) => sum + file.lines, 0);
   const folders = new Map<string, Unit>();
+  const subfolders = new Map<string, number>();
+  const count = (path: string, change: number): void => {
+    subfolders.set(folderOf(path), (subfolders.get(folderOf(path)) ?? 0) + change);
+  };
   const add = (path: string, lines: number, paths: string[]): void => {
-    const unit = folders.get(path) ?? { path, lines: 0, files: [] };
-    folders.set(path, { path, lines: unit.lines + lines, files: [...unit.files, ...paths] });
+    let unit = folders.get(path);
+    if (!unit) {
+      unit = { path, lines: 0, files: [] };
+      folders.set(path, unit);
+      if (path !== '.') count(path, 1);
+    }
+    unit.lines += lines;
+    for (const file of paths) unit.files.push(file);
   };
   for (const { path, lines } of files) add(folderOf(path), lines, [path]);
 
   // Fold the smallest folders without subfolders into their parents until the list is short enough to send.
   while (folders.size > MAX_UNITS) {
-    const parents = new Set([...folders.keys()].flatMap((path) => (path === '.' ? [] : [folderOf(path)])));
-    const smallest = [...folders.values()]
-      .filter((unit) => unit.path !== '.' && !parents.has(unit.path))
-      .sort((a, b) => a.lines - b.lines)[0];
+    let smallest: Unit | undefined;
+    for (const unit of folders.values())
+      if (unit.path !== '.' && !subfolders.get(unit.path) && unit.lines < (smallest?.lines ?? Infinity))
+        smallest = unit;
     if (!smallest) break;
     folders.delete(smallest.path);
+    count(smallest.path, -1);
     add(folderOf(smallest.path), smallest.lines, smallest.files);
   }
 

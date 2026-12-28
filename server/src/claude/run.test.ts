@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { fakeClaude } from './fake.ts';
 import { priceLimits } from './price.ts';
-import { readAnswer, runClaude, sentText } from './run.ts';
+import { checkVersion, readAnswer, runClaude, sentText } from './run.ts';
 import type { ClaudeRequest } from './run.ts';
 
 const request: ClaudeRequest = {
@@ -18,6 +18,7 @@ test('a call gets the rules, one credential and an empty folder, and nothing els
   const { command, calls } = await fakeClaude(
     `export default () => ({ output: { text: 'ok' }, cost: 0.02, weekly: 0.4 })`,
   );
+  command.env = { ...command.env, CLAUDE_CODE_DISABLE_FILE_MENTIONS: '0' };
   const answer = await runClaude(command, { access: 'subscription', value: 'token' }, request);
   vi.unstubAllEnvs();
   expect(answer).toEqual({
@@ -36,6 +37,8 @@ test('a call gets the rules, one credential and an empty folder, and nothing els
     CLAUDE_CODE_MAX_OUTPUT_TOKENS: '100',
     MAX_STRUCTURED_OUTPUT_RETRIES: '1',
     DISABLE_PROMPT_CACHING: '1',
+    // `@/some/file` in repository text would put that file in the request.
+    CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1',
   });
   expect(env).not.toHaveProperty('ANTHROPIC_API_KEY');
   expect(env).not.toHaveProperty('DATABASE_URL');
@@ -74,6 +77,19 @@ test('stopping ends the program at once', async () => {
   expect(Date.now() - started).toBeLessThan(5000);
 });
 
+test.each([
+  ['2.1.299 (Claude Code)', null],
+  ['2.2.0 (Claude Code)', null],
+  ['2.1.298 (Claude Code)', 'Claude Code 2.1.298 on this server is too old'],
+  ['2.1.30 (Claude Code)', 'Claude Code 2.1.30 on this server is too old'],
+  ['oops', 'could not be read'],
+])('version %s: %s', async (version, problem) => {
+  const { command } = await fakeClaude('');
+  command.env = { ...command.env, FAKE_VERSION: version };
+  const check = checkVersion(command, new AbortController().signal);
+  await (problem ? expect(check).rejects.toThrow(problem) : check);
+});
+
 test('a missing program is said plainly', async () => {
   await expect(runClaude({ file: 'no-such-claude', args: [] }, key, request)).rejects.toThrow(
     'Claude Code is not installed',
@@ -100,6 +116,8 @@ test.each([
   ['unusable', { is_error: true, subtype: 'error_max_structured_output_retries' }],
   ['unusable', { is_error: true, subtype: 'error_max_budget_usd', structured_output: { a: 1 } }],
   ['unusable', { is_error: false, subtype: 'success', result: 'Just text' }],
+  ['unusable', { is_error: false, subtype: 'success', result: 'Checks authentication and /login.' }],
+  ['unusable', { is_error: false, subtype: 'success', result: 'Shows the usage limit.' }],
 ])('%s: %o', (outcome, line) => {
   expect(
     readAnswer(`noise\n${JSON.stringify({ type: 'result', total_cost_usd: 0.5, ...line })}`),

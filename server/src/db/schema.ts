@@ -143,8 +143,8 @@ export const jobs = pgTable(
 );
 
 /**
- * Core inserts the row before the job runs; `runBuild` and `runUpdate` use the newest row of the repository
- * and write everything after that. A row in state reading, grouping or explaining is continued, not restarted.
+ * Core inserts the row before the job runs, and `commit` just before `runBuild` or `runUpdate`. Those use the newest
+ * row of the repository and write everything after that. A row that isn't done is continued, not restarted.
  */
 export const builds = pgTable(
   'builds',
@@ -152,7 +152,9 @@ export const builds = pgTable(
     id: id(),
     repositoryId: repositoryId(),
     kind: text({ enum: ['build', 'update'] }).notNull(),
-    state: text({ enum: ['reading', 'grouping', 'explaining', 'stopped', 'limit', 'failed', 'done'] })
+    state: text({
+      enum: ['queued', 'reading', 'grouping', 'explaining', 'stopped', 'limit', 'failed', 'done'],
+    })
       .notNull()
       .default('reading'),
     commit: text(),
@@ -210,7 +212,7 @@ export const components = pgTable(
     explainedHash: text(),
     /** The owner's text; null when Claude's is in use. */
     ownerText: text(),
-    /** The `explainedHash` the owner last saw. When it differs, Claude's text is shown as a suggestion. */
+    /** The `codeHash` the owner last saw. When it differs, the code changed under the owner's text. */
     ownerSawHash: text(),
     ownerEditedAt: time(),
   },

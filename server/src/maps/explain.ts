@@ -28,6 +28,10 @@ const MOST_FILES = 60;
 const MOST_NAMES = 12;
 export const EXPLAIN_OUTPUT = 4000;
 
+/** Kept in place of an explanation when Claude gave none for this code. */
+export const NO_EXPLANATION =
+  'Claude gave no usable explanation for this component. You can write one yourself.';
+
 export const explainAnswer = z.object({
   explanation: z.string().trim().min(1).max(3000),
   files: z.array(z.object({ id: z.number().int(), text: z.string().trim().max(400) })),

@@ -1,6 +1,6 @@
 import { builtinModules } from 'node:module';
-import { listPaths, readClean, readSources } from './files.ts';
-import type { SourceText } from './files.ts';
+import { listPaths, NO_STEPS, readClean, readSources } from './files.ts';
+import type { SourceText, Steps } from './files.ts';
 import { pythonModules, scriptModules } from './modules.ts';
 import type { ModuleFinder } from './modules.ts';
 import { parseFile } from './parser.ts';
@@ -34,6 +34,9 @@ const SERVICE = /["'`]https?:\/\/((?:[\w-]+\.)+[a-z]{2,})(?=[/:"'`?#])/gi;
 const NOT_A_SERVICE =
   /(?:^|\.)(?:example\.(?:com|org|net)|w3\.org|schema\.org|json-schema\.org|localhost|test|local|invalid|example)$/i;
 
+/** Names of packages are indexed, and Postgres refuses very long values there. */
+const LONGEST_NAME = 200;
+
 type Place = { file: string; symbol: number | null };
 type Binding = { local: string; name: string; file: string };
 type Linked = {
@@ -56,13 +59,17 @@ export const isTest = (path: string): boolean =>
 function outsideNames(code: string, packages: Set<string>): string[] {
   for (const [, host = ''] of code.matchAll(SERVICE))
     if (!NOT_A_SERVICE.test(host)) packages.add(host.toLowerCase());
-  return [...packages].sort();
+  return [...new Set([...packages].map((name) => name.slice(0, LONGEST_NAME)))].sort();
 }
 
-/** Reads a repository into files, symbols and connections. Everything here comes from the code; nothing is guessed by Claude. */
-export async function readFacts(dir: string, signal?: AbortSignal): Promise<Facts> {
-  const paths = await listPaths(dir);
-  const sources = await readSources(dir, paths, signal);
+/**
+ * Reads a repository into files, symbols and connections. Everything here comes from the code; nothing is guessed by
+ * Claude. It keeps its thread busy, so the server calls it through `readApart`.
+ */
+export async function readFacts(dir: string, steps: Steps = NO_STEPS): Promise<Facts> {
+  const paths = await listPaths(dir, steps);
+  const sources = await readSources(dir, paths, steps);
+  steps.at(null);
   // Python and scripts are looked up among the files on the map only, so no connection points at a skipped file.
   const settings = paths.filter((p) =>
     /(?:^|\/)(?:[jt]sconfig[^/]*\.json|package\.json|pyproject\.toml|setup\.(?:py|cfg)|requirements\.txt)$/.test(
@@ -70,7 +77,8 @@ export async function readFacts(dir: string, signal?: AbortSignal): Promise<Fact
     ),
   );
   const known = [...new Set([...sources.map((s) => s.path), ...settings])];
-  const inScripts = await scriptModules(known, (path) => readClean(dir, path));
+  const inScripts = await scriptModules(known, (path) => readClean(dir, path), steps);
+  steps.at(null);
   const inPython = pythonModules(known);
   const linked = new Map<string, Linked>();
   const files: FileFacts[] = [];
@@ -98,11 +106,8 @@ export async function readFacts(dir: string, signal?: AbortSignal): Promise<Fact
   };
 
   let unresolved = 0;
-  let count = 0;
   for (const source of sources) {
-    // Parsing is synchronous. Let the server answer requests in between.
-    if (++count % 20 === 0) await new Promise(setImmediate);
-    signal?.throwIfAborted();
+    steps.at(source.path);
     const parsed = await parseFile(source.path, source.code);
     const link = linkImports(source, parsed, isPython(source.path) ? inPython : inScripts);
     linked.set(source.path, link.file);
@@ -111,22 +116,21 @@ export async function readFacts(dir: string, signal?: AbortSignal): Promise<Fact
       connect({ file: source.path, symbol: null }, { file: target, symbol: null }, 'import', 'certain');
     files.push({
       ...source,
-      misread: parsed.misread,
+      misread: parsed.misread || !source.code,
       symbols: parsed.symbols,
       outside: outsideNames(source.code, link.outside),
     });
   }
 
-  count = 0;
   for (const file of linked.values()) {
-    if (++count % 50 === 0) await new Promise(setImmediate);
-    signal?.throwIfAborted();
+    steps.at(file.source.path);
     for (const call of file.parsed.calls) {
       const found = resolveCall(linked, file, call);
       if (found)
         connect({ file: file.source.path, symbol: call.symbol }, found.place, 'call', found.certainty);
     }
   }
+  steps.at(null);
   return {
     files,
     connections: [...connections.values()],
@@ -178,7 +182,7 @@ function linkImports(
   }
   const byName = new Map(parsed.symbols.map((symbol, i) => [symbol.name, i] as const).reverse());
   const mainExport =
-    /^\s*export\s+default\s+(?:async\s+)?(?:abstract\s+)?(?:(?:function\s*\*?|class)\s+)?([\w$]+)/m.exec(
+    /^[ \t]*export\s+default\s+(?:async\s+)?(?:abstract\s+)?(?:function(?:\s*\*\s*|\s+)|class\s+)?([\w$]+)/m.exec(
       source.code,
     )?.[1] ?? null;
   return { file: { source, parsed, byName, bindings, stars, mainExport }, targets, outside, unresolved };

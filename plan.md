@@ -18,7 +18,7 @@ An open-source map of a codebase, made for coding agents. The owner connects Git
 | Facts | A parser reads the code. Claude only groups and explains, and never invents a connection |
 | Claude | `claude -p` with an API key or a subscription token. The app always shows which is in use |
 | Spending | Estimate before each build, a limit per build and a limit per month. A stopped build keeps its finished parts |
-| Updates | On push to main through a webhook. If GitHub can't reach the server, check every 15 minutes |
+| Updates | On push to main through a webhook. If GitHub can't reach the server, check every 15 minutes. After the owner stops an update, or it reaches its limit, pushes wait until the owner continues |
 | Your edits | Survive rebuilds. If the code under an edit changes, the edit stays and is flagged |
 | Lookups | Search by names, connections and meaning. The model for meaning runs on the server |
 | License | MIT |
@@ -76,6 +76,7 @@ An open-source map of a codebase, made for coding agents. The owner connects Git
 - Start each call in an empty folder with a clean settings folder and only the variables it needs.
 - Turn everything off: `--safe-mode`, `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`. Repository text is untrusted and must never be able to trigger an action.
 - Get answers through `--json-schema`. Use a result only if `structured_output` is present and `is_error` is false.
+- Set `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. Without it, a line such as `@/some/file` in a repository puts that server file in the request, even with every tool off (tested). Needs Claude Code 2.1.299 or newer; refuse to build with an older one.
 - Check our own limit before every call, using the highest price that call could reach. `--max-budget-usd` is only a backstop: it is checked after a request, so one call can pass it.
 - With a subscription, read `rate_limit_event` from `--output-format stream-json`. It shows how much of the owner's weekly Claude use is gone.
 - With a subscription: set `CLAUDE_CODE_OAUTH_TOKEN`, leave `ANTHROPIC_API_KEY` out completely (it would win), and don't use `--bare` (it ignores the token).

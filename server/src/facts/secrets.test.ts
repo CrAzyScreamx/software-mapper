@@ -49,9 +49,45 @@ test.each([
   'const token = `hunter2${id}`',
   `API_KEY =\n  "hunter2"`,
   `const password = \`a\nhunter2\``,
+  `DB_PASS = 'hunter2'`,
+  `auth: { user: 'x', pass: 'hunter2' }`,
+  `const password1 = 'hunter2'`,
+  `API_KEY_PROD = 'hunter2'`,
+  `apiKeyProd = 'hunter2'`,
+  `const passwords = ['first-one', 'hunter2']`,
+  `const TOKENS = { prod: 'hunter2' }`,
+  `<Login password={'hunter2'} />`,
+  `password = ("hunter2")`,
+  `client.setPassword('hunter2')`,
+  `const secret = Buffer.from('hunter2')`,
+  `PASSWORD: Final = "hunter2"`,
+  `password = 'a' + 'hunter2'`,
+  `jwt.sign(data, 'hunter2')`,
+  `mysql://root:a/hunter2@db.internal/app`,
+  `mysql://root:a@hunter2@db.internal/app`,
+  `PASSWORD = "sk-abcdefghijklmnopqrst.hunter2"`,
 ])('%s loses its value', (line) => {
   expect(hideSecrets(line)).not.toContain('hunter2');
   expect(hideSecrets(line)).toContain('[hidden]');
+});
+
+test.each(['correct_horse_battery', 'my_prod_pass', 'Winter_is_coming'])(
+  'a password of words, %s, is hidden',
+  (password) => {
+    expect(hideSecrets(`const password = '${password}';`)).toBe("const password = '[hidden]';");
+  },
+);
+
+// Each of these took from seconds to minutes, on the thread that also answers the pages.
+test.each([
+  ['one long word', 'a'.repeat(400_000)],
+  ['zeros', `x = "${'A'.repeat(200_000)}"`],
+  ['starts of tokens', '-eyJaaaaaaaa'.repeat(16_000)],
+  ['lists that never close', `token=['a${"\\'token=[".repeat(50_000)}`],
+])('%s are searched quickly', (_, text) => {
+  const started = performance.now();
+  hideSecrets(text);
+  expect(performance.now() - started).toBeLessThan(5000);
 });
 
 test('a private key is hidden and the lines keep their numbers', () => {
@@ -83,6 +119,11 @@ test.each([
   `import { TokenStore } from './token/store';`,
   `export function convertInternalConfigurationToExternalFormat() {}`,
   `const id = '123e4567-e89b-12d3-a456-426614174000';`,
+  `password = os.environ["MY_DB_PASS"]`,
+  `const token_url = 'https://x.test/a';`,
+  `fetch('http://localhost:3000/@vite/client')`,
+  `expect(result).toBe('pass')`,
+  `const tokens = tokenize('hello world');`,
   `key.startsWith('-----BEGIN PRIVATE KEY-----') && read(key)`,
 ])('%s stays as it is', (line) => {
   expect(hideSecrets(line)).toBe(line);

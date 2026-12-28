@@ -35,7 +35,8 @@ export type CodeMap = {
   files: SourceFile[];
 };
 
-export type BuildState = 'reading' | 'grouping' | 'explaining' | 'stopped' | 'limit' | 'failed' | 'done';
+export type BuildState =
+  'queued' | 'reading' | 'grouping' | 'explaining' | 'stopped' | 'limit' | 'failed' | 'done';
 export type Build = {
   state: BuildState;
   percent: number;
@@ -44,6 +45,8 @@ export type Build = {
   minutesLeft: number | null;
   /** Share of the weekly Claude use that is gone, 0 to 1. Only with a subscription. */
   weeklyUse: number | null;
+  /** Files the parser could read only partly. */
+  misreadFiles: number;
   error: string | null;
   map: Omit<CodeMap, 'repository'>;
 };
@@ -59,8 +62,12 @@ export type FileDetail = {
 export type Explanation = {
   text: string;
   writtenBy: 'claude' | 'owner';
-  /** Claude's newer text, set when the code changed after the owner's edit. */
+  /** The code changed after the owner's edit, or is gone when the component has no files. */
+  codeChanged: boolean;
+  /** Claude's text for the newer code. Null until it exists. */
   suggestion: string | null;
+  /** Which code the owner is looking at. Sent back with an edit, so a change in between is still flagged. */
+  version: string;
 };
 export type ComponentDetail = {
   id: string;
@@ -73,6 +80,9 @@ export type ComponentDetail = {
   outside: string[];
   files: FileDetail[];
 };
+
+export type SaveExplanation = { text: string; version: string };
+export type KeepExplanation = { version: string };
 
 export type SearchHit = { componentId: string; fileId: string | null } | null;
 export type Lookup = {
@@ -94,7 +104,12 @@ export type Lookup = {
 
 export type ClaudeAccess = 'apiKey' | 'subscription';
 export type Settings = {
-  claude: { active: ClaudeAccess | null; apiKeyEnding: string | null; subscriptionUntil: string | null };
+  claude: {
+    active: ClaudeAccess | null;
+    apiKeyEnding: string | null;
+    subscriptionUntil: string | null;
+    weeklyUse: number | null;
+  };
   spending: { month: string; spent: number; limit: number };
   github: { repositories: number; installUrl: string };
 };

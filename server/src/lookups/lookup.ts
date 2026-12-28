@@ -4,6 +4,7 @@ import type { Db } from '../db/client.ts';
 import { components, lookups } from '../db/schema.ts';
 import { hideSecrets } from '../facts/secrets.ts';
 import { readLinks } from '../maps/links.ts';
+import { NO_CODE } from '../maps/store.ts';
 import { search } from './search.ts';
 import type { FoundChunk } from './search.ts';
 
@@ -30,17 +31,33 @@ function pickSnippets(found: FoundChunk[]): Snippet[] {
   let room = CODE_CHARACTERS;
   for (const { fileId, path, startLine, code, score } of found.slice(0, MOST_SNIPPETS)) {
     if (score < best / 2 || room < 200) break;
-    const text = code.length <= room ? code : code.slice(0, room).replace(/\n[^\n]*$/, '');
+    const text =
+      code.length <= room
+        ? code
+        : code
+            .slice(0, room)
+            .replace(/\n[^\n]*$/, '')
+            .toWellFormed();
     snippets.push({ fileId, path, startLine, code: text });
     room -= text.length;
   }
   return snippets;
 }
 
+/** Said first in an answer whose text is not about the code as it is now. */
+function warning(row: typeof components.$inferSelect): string {
+  if (row.codeHash === NO_CODE)
+    return 'The code of this component is gone from the repository. This is what was written about it:\n';
+  const writtenFor = row.ownerText === null ? row.explainedHash : row.ownerSawHash;
+  return writtenFor !== null && writtenFor !== row.codeHash
+    ? 'The code changed after this was written, so check it against the code:\n'
+    : '';
+}
+
 /** Answers an agent's question and keeps exactly what it got. */
 export async function answerQuestion(db: Db, repositoryId: string, asked: string): Promise<Lookup> {
   // A question can hold a pasted key. It must not end up in the history.
-  const question = hideSecrets(asked);
+  const question = hideSecrets(asked.replaceAll('\0', ' '));
   const { match, closest } = await search(db, repositoryId, question);
   let answer: Lookup['answer'] = null;
   if (match) {
@@ -53,7 +70,10 @@ export async function answerQuestion(db: Db, repositoryId: string, asked: string
     answer = {
       componentId: match.componentId,
       name: match.name,
-      explanation: (own?.ownerText ?? own?.explanation ?? '').slice(0, EXPLANATION_CHARACTERS),
+      // A cut through an emoji leaves half a character, which Postgres refuses.
+      explanation: own
+        ? warning(own) + (own.ownerText ?? own.explanation).slice(0, EXPLANATION_CHARACTERS).toWellFormed()
+        : '',
       uses: named(links.filter((link) => link.from === match.componentId).map((link) => link.to)),
       usedBy: named(links.filter((link) => link.to === match.componentId).map((link) => link.from)),
       snippets: pickSnippets(match.chunks),
@@ -66,7 +86,7 @@ export async function answerQuestion(db: Db, repositoryId: string, asked: string
 
 /** For the question box in the web app. Not kept. */
 export async function findHit(db: Db, repositoryId: string, question: string): Promise<SearchHit> {
-  const { match } = await search(db, repositoryId, question);
+  const { match } = await search(db, repositoryId, question.replaceAll('\0', ' '));
   return match && { componentId: match.componentId, fileId: match.chunks[0]?.fileId ?? null };
 }
 

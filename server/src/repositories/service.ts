@@ -5,6 +5,7 @@ import { DatabaseError } from 'pg';
 import type { Db } from '../db/client.ts';
 import { builds, repositories } from '../db/schema.ts';
 import { installationToken, listRepositories, readLanguages, type GitHubRepository } from '../github/app.ts';
+import { GitHubError } from '../github/client.ts';
 import { copyRepository } from '../github/copy.ts';
 import { enqueue } from '../jobs/queue.ts';
 import { estimateBuild, guessCost } from '../maps/estimate.ts';
@@ -53,13 +54,23 @@ export async function readAvailable(db: Db): Promise<AvailableRepository[]> {
     if (!tokens.has(installationId)) tokens.set(installationId, await installationToken(db, installationId));
 
   const available: AvailableRepository[] = [];
+  let refused: unknown;
   for (let i = 0; i < open.length; i += AT_ONCE) {
     const part = open.slice(i, i + AT_ONCE).map(async (one) => {
-      const lines = await guessLines(tokens.get(one.installationId) ?? '', one);
+      const lines = await guessLines(tokens.get(one.installationId) ?? '', one).catch((error: unknown) => {
+        // GitHub can block a single repository. It couldn't be copied either.
+        if (!(error instanceof GitHubError) || ![403, 404, 451].includes(error.status)) throw error;
+        console.error(`${one.name} is left out of the list:`, error.message);
+        refused = error;
+        return null;
+      });
+      if (lines === null) return [];
       return { githubId: one.githubId, name: one.name, lines, cost: guessCost(lines) };
     });
-    available.push(...(await Promise.all(part)));
+    available.push(...(await Promise.all(part)).flat());
   }
+  // All of them refused is something else, such as too many requests. An empty list would hide that.
+  if (available.length === 0 && refused instanceof Error) throw refused;
   return available.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -114,7 +125,7 @@ export async function startMap(db: Db, { githubId, limit }: StartBuild): Promise
         })
         .returning();
       if (created === undefined) throw new Error('The repository was not saved.');
-      await tx.insert(builds).values({ repositoryId: created.id, kind: 'build', limit });
+      await tx.insert(builds).values({ repositoryId: created.id, kind: 'build', state: 'queued', limit });
       await enqueue(tx, created.id, 'build');
       return toRepository(created);
     });

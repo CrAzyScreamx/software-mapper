@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { fakeClaude } from '../claude/fake.ts';
 import { connectOwnSchema } from '../db/own-schema.ts';
 import { env } from '../env.ts';
@@ -16,6 +17,8 @@ const DELAY_MS = 4000;
 const API_KEY = 'sk-ant-api03-demo-key-that-is-not-real';
 
 export async function startDemo(beforeSetup: boolean): Promise<void> {
+  // The folder for copies is settled by now. The search model is shared, because it is a large download.
+  env.DATA_DIR = fileURLToPath(new URL('../../data', import.meta.url));
   const folders = { 'ada/shop': await writeSample('shop'), 'ada/booking': await writeSample('booking') };
   // First, because its fixed port keeps a second demo from emptying the tables of this one.
   const github: FakeGitHub = await createFakeGitHub(

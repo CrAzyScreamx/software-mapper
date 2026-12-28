@@ -8,7 +8,7 @@ import { githubApp, owner, setup } from '../db/schema.ts';
 import { env } from '../env.ts';
 import { appManifest, fetchCreatedApp } from '../github/app.ts';
 
-/** No 0, 1, I or O, which are easy to mix up. 32 characters, so 20 of them hold 100 random bits. */
+/** No 0, 1, I or O, which are easy to mix up. 32 characters, so 20 of them hold 100 random bits: no need to slow down guesses. */
 const LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 export async function hasOwner(db: Db): Promise<boolean> {
@@ -25,30 +25,8 @@ export async function printSetupCode(db: Db, print: (line: string) => void = con
   print(`Open ${env.PUBLIC_URL} and enter it to become the owner. It works once.`);
 }
 
-const FREE_TRIES = 5;
-const LONGEST_WAIT_S = 60;
-const MOST_ADDRESSES = 1000;
-/** Kept per address, so a stranger who guesses can't lock the owner out. */
-const wrongCodes = new Map<string, { count: number; waitUntil: number }>();
-
-function slowDown(address: string): void {
-  const seconds = Math.ceil(((wrongCodes.get(address)?.waitUntil ?? 0) - Date.now()) / 1000);
-  if (seconds > 0)
-    throw new HTTPException(429, { message: `Too many wrong codes. Try again in ${seconds} seconds.` });
-}
-
-/** From the fifth wrong code on, each one doubles the wait: 2 seconds, 4, 8, up to a minute. */
-function countWrongCode(address: string): void {
-  const count = (wrongCodes.get(address)?.count ?? 0) + 1;
-  const wait = count < FREE_TRIES ? 0 : Math.min(2 ** (count - FREE_TRIES + 1), LONGEST_WAIT_S);
-  // ponytail: forgets everyone when full. The code is too long to guess anyway; this only keeps memory small.
-  if (wrongCodes.size >= MOST_ADDRESSES) wrongCodes.clear();
-  wrongCodes.set(address, { count, waitUntil: Date.now() + wait * 1000 });
-}
-
 /** Uses up the code and starts GitHub's app form. */
-export async function startSetup(db: Db, code: string, address: string): Promise<SetupForm> {
-  slowDown(address);
+export async function startSetup(db: Db, code: string): Promise<SetupForm> {
   const state = newToken();
   const typed = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const used = await db
@@ -56,13 +34,10 @@ export async function startSetup(db: Db, code: string, address: string): Promise
     .set({ codeHash: null, stateHash: hashToken(state), stateExpiresAt: sql`now() + interval '1 hour'` })
     .where(eq(setup.codeHash, hashToken(typed)))
     .returning({ id: setup.id });
-  if (used.length === 0 || (await hasOwner(db))) {
-    countWrongCode(address);
+  if (used.length === 0 || (await hasOwner(db)))
     throw new HTTPException(403, {
       message: 'This code is not right, or was used before. Restart the server to get a new one.',
     });
-  }
-  wrongCodes.delete(address);
   return { postUrl: `${env.GITHUB_URL}/settings/apps/new?state=${state}`, manifest: appManifest(), state };
 }
 

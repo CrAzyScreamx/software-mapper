@@ -102,7 +102,9 @@ async function loadReader(wasm: string, source: string, python: boolean): Promis
 
 let readers: Promise<{ ts: Reader; tsx: Reader; python: Reader }> | undefined;
 
-async function loadReaders(): Promise<{ ts: Reader; tsx: Reader; python: Reader }> {
+export const loadReaders = (): NonNullable<typeof readers> => (readers ??= startReaders());
+
+async function startReaders(): Promise<{ ts: Reader; tsx: Reader; python: Reader }> {
   await Parser.init();
   const [ts, tsx, python] = await Promise.all([
     loadReader('tree-sitter-typescript/tree-sitter-typescript.wasm', JS_DEFINITIONS, false),
@@ -123,7 +125,7 @@ const NOTHING: ParsedFile = {
 
 /** Reads one file. A file the parser can't handle comes back empty and marked, never as an error. */
 export async function parseFile(path: string, code: string): Promise<ParsedFile> {
-  const { ts, tsx, python } = await (readers ??= loadReaders());
+  const { ts, tsx, python } = await loadReaders();
   const reader = path.endsWith('.py') ? python : /\.[cm]?ts$/.test(path) ? ts : tsx;
   try {
     return reader(code);
@@ -224,10 +226,12 @@ function collect(matches: QueryMatch[], misread: boolean, python: boolean): Pars
 /** The names in `const x = require()` or `const { a, b: c } = require()`. */
 function requiredNames(pattern: string): { local: string; name: string }[] {
   if (/^[\w$]+$/.test(pattern)) return [{ local: pattern, name: '*' }];
-  return [...pattern.matchAll(/([\w$]+)(?:\s*:\s*([\w$]+))?\s*(?=[,}])/g)].map(([, name = '', local]) => ({
-    name,
-    local: local ?? name,
-  }));
+  return [...pattern.matchAll(/(?<![\w$])([\w$]+)(?:\s*:\s*([\w$]+))?\s*(?=[,}])/g)].map(
+    ([, name = '', local]) => ({
+      name,
+      local: local ?? name,
+    }),
+  );
 }
 
 /** Finds the innermost symbol around a position. Symbols are sorted and nest at most a few levels. */

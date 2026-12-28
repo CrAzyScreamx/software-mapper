@@ -7,11 +7,11 @@ import { PageHeader } from '../components/PageHeader.tsx';
 import { LoadFailed, Loading, PageState } from '../components/PageState.tsx';
 import { Problem } from '../components/Problem.tsx';
 import { StatusIcon } from '../components/StatusIcon.tsx';
-import { buildText, isRunning } from '../features/build/buildText.ts';
+import { buildText, isRunning, lostText } from '../features/build/buildText.ts';
 import { ComponentsMap } from '../features/map/ComponentsMap.tsx';
 import { useAction } from '../hooks/useAction.ts';
 import { useApi } from '../hooks/useApi.ts';
-import { useRepository } from '../hooks/useShell.ts';
+import { useRepository, versionOf } from '../hooks/useShell.ts';
 import { api } from '../lib/api.ts';
 import { color } from '../lib/palette.ts';
 import { apiPath, paths } from '../lib/paths.ts';
@@ -20,6 +20,11 @@ import { apiPath, paths } from '../lib/paths.ts';
 const isEnding = ({ map }: Build) => map.components.some(({ state }) => state === 'explaining');
 
 export function BuildPage() {
+  const { repositoryId } = useRepository();
+  return <BuildView key={repositoryId} />;
+}
+
+function BuildView() {
   const { repositoryId, repository, reloadRepositories } = useRepository();
   const path = apiPath(repositoryId, '/build');
   const {
@@ -27,7 +32,12 @@ export function BuildPage() {
     error,
     reload,
     setData,
-  } = useApi<Build>(path, (now) => (isRunning(now) || isEnding(now) ? 2_000 : null));
+  } = useApi<Build>(
+    path,
+    (now) => (isRunning(now) || isEnding(now) ? 2_000 : null),
+    // An update can start while the last build is on the screen.
+    versionOf(repository),
+  );
   const action = useAction();
   const state = build?.state;
   useEffect(() => {
@@ -53,13 +63,21 @@ export function BuildPage() {
         {error ? <LoadFailed title="The build didn’t load" error={error} onRetry={reload} /> : <Loading />}
       </>
     );
-  const text = buildText(build);
+  // An update that was stopped before its turn has no build of its own. The newest one is then the one before it.
+  const lost =
+    state === 'done' && (repository?.status === 'failed' || repository?.status === 'stopped')
+      ? repository
+      : null;
+  const text = lost ? lostText(lost.status) : buildText(build);
   const change = (what: 'stop' | 'continue') => () => {
     action.run(async () => {
-      setData(await api.post<Build>(`${path}/${what}`));
+      const next = await api.post<Build>(`${path}/${what}`);
+      setData(() => next);
+      reloadRepositories();
     });
   };
-  const problem = action.error || build.error || (error ? `${error} Trying again.` : '');
+  const retried = error ?? (isRunning(build) ? build.error : null);
+  const problem = action.error || (retried ? `${retried} Trying again.` : (build.error ?? lost?.error ?? ''));
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
       <PageHeader title={name}>
@@ -90,7 +108,7 @@ export function BuildPage() {
             <Button variant="outlined" disabled={action.busy} onClick={change('stop')}>
               Stop build
             </Button>
-          ) : state === 'done' ? (
+          ) : state === 'done' && !lost ? (
             <Button variant="contained" component={Link} to={paths.map(repositoryId)} disabled={!mapReady}>
               Open map
             </Button>
@@ -121,7 +139,7 @@ export function BuildPage() {
       )}
       <Box sx={{ flex: 1, minHeight: 0 }}>
         {build.map.components.length > 0 ? (
-          <ComponentsMap map={build.map} />
+          <ComponentsMap map={build.map} linkTo={(id) => paths.component(repositoryId, id)} />
         ) : (
           <PageState title={isRunning(build) ? 'The map fills in here' : 'Nothing is mapped yet'}>
             {isRunning(build)

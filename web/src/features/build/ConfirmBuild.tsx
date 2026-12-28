@@ -7,6 +7,7 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
+import { useEffect, useRef } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import type { Estimate, Repository, Settings, StartBuild } from 'shared/api';
@@ -17,7 +18,7 @@ import { useAction } from '../../hooks/useAction.ts';
 import { useShell } from '../../hooks/useShell.ts';
 import { amount } from '../../lib/amount.ts';
 import { api } from '../../lib/api.ts';
-import { money, number } from '../../lib/format.ts';
+import { money, number, weekly } from '../../lib/format.ts';
 import { color } from '../../lib/palette.ts';
 import { paths } from '../../lib/paths.ts';
 import { mono } from '../../theme.ts';
@@ -30,6 +31,13 @@ export function ConfirmBuild({ estimate, claude }: Props) {
   const { reloadRepositories } = useShell();
   const navigate = useNavigate();
   const { busy, error, run } = useAction();
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const { register, handleSubmit, control, formState } = useForm({
     resolver: zodResolver(schema),
     mode: 'onChange',
@@ -38,14 +46,15 @@ export function ConfirmBuild({ estimate, claude }: Props) {
   });
   const limit = Number(useWatch({ control, name: 'limit' }));
   const low = limit > 0 && limit < estimate.cost;
-  const build = handleSubmit((values) => {
+  const build = (values: { limit: string }) => {
     run(async () => {
       const body: StartBuild = { githubId: estimate.githubId, limit: Number(values.limit) };
       const repository = await api.post<Repository>('/repositories', body);
       reloadRepositories();
-      await navigate(paths.build(repository.id));
+      // The owner may have gone somewhere else by now.
+      if (open.current) await navigate(paths.build(repository.id));
     });
-  });
+  };
   const using =
     claude.active === 'subscription'
       ? 'Claude subscription'
@@ -56,7 +65,7 @@ export function ConfirmBuild({ estimate, claude }: Props) {
     <Box
       sx={{ display: 'grid', gridTemplateColumns: '25rem minmax(0, 34rem)', gap: '4rem', p: '1.8rem 1.4rem' }}
     >
-      <form onSubmit={(event) => void build(event)} noValidate>
+      <form onSubmit={(event) => void handleSubmit(build)(event)} noValidate>
         <Box sx={{ fontSize: '1.7rem', fontWeight: 650, lineHeight: 1.2 }}>About {money(estimate.cost)}</Box>
         <Typography sx={{ m: '.2rem 0 1.8rem', color: color.light }}>
           to map {number(estimate.lines)} lines of code
@@ -81,13 +90,20 @@ export function ConfirmBuild({ estimate, claude }: Props) {
               minHeight: '2.3rem',
             }}
           >
-            <span>{using}</span>
+            <span>
+              {using}
+              {claude.active === 'subscription' && claude.weeklyUse !== null && (
+                <Box component="span" sx={{ display: 'block', color: color.light }}>
+                  {weekly(claude.weeklyUse)}
+                </Box>
+              )}
+            </span>
             <Button component={Link} to="/settings">
               {claude.active ? 'Change' : 'Connect'}
             </Button>
           </Box>
         </Box>
-        <Button variant="contained" type="submit" disabled={busy || !claude.active}>
+        <Button variant="contained" type="submit" disabled={busy || !claude.active || estimate.lines === 0}>
           Build map
         </Button>
         {!claude.active && (

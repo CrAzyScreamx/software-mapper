@@ -17,8 +17,8 @@ Status: Pending, In progress, Done, Blocked.
 | 6. Web app | Every chosen page, working with real data | 10 of 10 | Done |
 | 7. Staying up to date | Maps follow the main branch | 4 of 4 | Done |
 | 8. Review | Three review rounds and one QA round | 4 of 4 | Done |
-| 9. Release | Someone else can install and trust it | 0 of 5 | Pending |
-| 10. Containers | The app and database start with one command | 0 of 1 | In progress |
+| 9. Release | Someone else can install and trust it | 1 of 5 | In progress |
+| 10. Containers | The app and database start with one command | 1 of 1 | Done |
 
 ## 0. Proofs
 
@@ -69,7 +69,7 @@ Status: Pending, In progress, Done, Blocked.
 | 4.4 | Explaining | One call per component, saved at once | Done |
 | 4.5 | Limits | Per build, per month and weekly Claude use; stop cleanly and keep finished parts | Done |
 | 4.6 | Stop and continue | Stop a build and continue it without paying twice | Done |
-| 4.7 | Quality check | Score maps of three known repositories by hand and tune the instructions | In progress |
+| 4.7 | Quality check | Score maps of three known repositories by hand and tune the instructions. Structure checked on two; explanations and the 17 of 25 lookup score still need real Claude | In progress |
 
 ## 5. Lookups
 
@@ -120,13 +120,13 @@ Status: Pending, In progress, Done, Blocked.
 | # | Task | What it does | Status |
 |---|---|---|---|
 | 9.1 | Subscription rule | Get Anthropic's answer; hide the option in the public version if it isn't allowed | Pending |
-| 9.2 | Security review | Tokens, webhook, untrusted repository text and access between repositories | Pending |
+| 9.2 | Security review | Tokens, webhook, untrusted repository text and access between repositories | Done |
 | 9.3 | Real use | Try setup, sign-in, a push, an API key and a `setup-token` token with real accounts, then run it for a week with a real agent on a real repository | Pending |
-| 9.4 | Backup | Document backup, restore and upgrade, and test a restore | Pending |
-| 9.5 | README and license | Install guide, screenshots and license | Pending |
+| 9.4 | Backup | Document backup, restore and upgrade, and test a restore. Left: test an upgrade between two versions | In progress |
+| 9.5 | README and license | Install guide, screenshots and license. Left: screenshots | In progress |
 
 ## 10. Containers
 
 | # | Task | What it does | Status |
 |---|---|---|---|
-| 10.1 | Docker Compose | App and database start with one command, with health checks | In progress |
+| 10.1 | Docker Compose | App and database start with one command, with health checks | Done |

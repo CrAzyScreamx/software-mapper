@@ -1,4 +1,5 @@
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -31,9 +32,12 @@ export const lookupRoutes = (db: Db) =>
       return c.json(await findHit(db, id, c.req.valid('query').q));
     });
 
+/** Each folder in `skills` is one skill, which agents that support it load by themselves. */
+const skills = await loadSkills(`${import.meta.dirname}/skills`, { strict: true });
+
 /** One server for each request, tied to the repository that the token opened. */
 function makeServer(db: Db, repositoryId: string): McpServer {
-  const server = new McpServer({ name: 'software-mapper', version: '1.0.0' });
+  const server = new McpServer({ name: 'software-mapper', version: '1.0.0' }, { extensions: [skills] });
   server.registerTool(
     'lookup',
     {

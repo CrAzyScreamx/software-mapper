@@ -89,6 +89,8 @@ Your organizations are read each time you sign in. Leave one, and its repositori
 
 On **Settings**, under Agents, choose the repository and create the command. Run it in the project where Claude Code works. The token is shown only once; you can replace it at any time.
 
+The same address also gives the agent a skill, `check-the-code`: when to look something up, and how to check the answer. Claude Code 2.1.353 or newer finds it by itself, and may ask you before it first uses it. Skills are in `backend/src/lookups/skills`, one folder each.
+
 Other agents that support MCP over HTTP can use the address and the `Authorization` header from that command.
 
 ## Costs, and what is sent to Claude

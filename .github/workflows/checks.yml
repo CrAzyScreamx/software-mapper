@@ -2,6 +2,9 @@ name: Checks
 
 on:
   push:
+    # Not for tags: a release runs these checks itself.
+    branches: ['**']
+  workflow_call:
 
 permissions:
   contents: read
@@ -46,8 +49,8 @@ jobs:
       - name: Keep the search model between runs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: server/data/models
-          key: search-model-${{ hashFiles('server/src/lookups/model.ts') }}
+          path: backend/data/models
+          key: search-model-${{ hashFiles('backend/src/lookups/model.ts') }}
       - name: Lint
         run: pnpm lint
       - name: Format

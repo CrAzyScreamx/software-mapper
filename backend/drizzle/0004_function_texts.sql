@@ -1,0 +1,1 @@
+ALTER TABLE "files" ADD COLUMN "functions" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -7,7 +7,8 @@ An open-source map of your codebase, built for coding agents. Connect GitHub, pi
 ## What it does
 
 - Reads TypeScript, JavaScript and Python. A parser finds the files, functions, imports and calls; this costs nothing.
-- Claude sorts the files into systems and components, and explains each one.
+- Reads settings too: Docker, YAML, TOML, nginx, shell and GitHub Actions files. They have no functions, and are found by what they say.
+- Claude sorts the files into systems and components, and explains each one and its most important functions.
 - You see the map in your browser, and can change its names and explanations.
 - Your agents ask questions through MCP, one address and token for each repository.
 
@@ -21,9 +22,9 @@ The first version is for one developer and is meant to run on **a server that is
 
 Maps update when code is pushed to the default branch, usually `main`. GitHub announces each push by sending a message (a webhook) to your Software Mapper address, so **GitHub must be able to reach that address from the internet**.
 
-| Where you run it | How updates arrive |
-|---|---|
-| A server GitHub can reach (recommended) | GitHub notifies Software Mapper on each push |
+| Where you run it                               | How updates arrive                                                                                                   |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| A server GitHub can reach (recommended)        | GitHub notifies Software Mapper on each push                                                                         |
 | A laptop, or a server behind a firewall or VPN | GitHub can't reach it, so Software Mapper asks GitHub for new commits when it starts and every 15 minutes after that |
 
 Without one of these, a map goes out of date without any warning and agents receive old code. If you run Software Mapper on your own computer, use the second method. Updates also pause while the computer is asleep or offline.
@@ -52,7 +53,7 @@ Open `.env` and replace the lines `ENCRYPTION_KEY=` and `POSTGRES_PASSWORD=` wit
 docker compose up -d
 ```
 
-The first start builds the image, which takes a few minutes. Afterwards it starts by itself with Docker.
+The first start builds the images, which takes a few minutes. Afterwards it starts by itself with Docker.
 
 **4. Add https.** Software Mapper listens only on the server itself, on port 8787. A reverse proxy opens it to the internet. With [Caddy](https://caddyserver.com), this is the whole `Caddyfile`, and it gets the certificate by itself:
 
@@ -66,12 +67,23 @@ Only to try it out on your own computer, skip this step and set `PUBLIC_URL=http
 
 ## First setup
 
-1. Show the setup code: `docker compose logs app`
+1. Show the setup code: `docker compose logs backend`
 2. Open your address and enter the code. It works once, and makes you the owner.
 3. Click **Create on GitHub**. This makes a GitHub App of your own that can only read code. Then choose which repositories it may see.
 4. Sign in with GitHub.
+
+   To use repositories of an organization too, open **Settings**, GitHub, and add the organization. See [Organizations](#organizations).
+
 5. On **Settings**, connect Claude with an API key, or with a subscription token from `claude setup-token`. Anthropic may not allow a subscription in an app like this; an API key doesn't have that question.
 6. Map a repository. You see the estimated cost and set a limit before anything is spent.
+
+## Organizations
+
+You can map repositories of every organization that has your GitHub App and that you can open. **Settings**, GitHub, has the button **Add an organization**, which opens GitHub's list of your accounts. Organizations GitHub names to the app are also listed there; it can leave out those that don't have the app yet. If you don't own one, an owner may have to approve; then choose **Check again**.
+
+GitHub only allows this for a public app, so the app is created as one. Others could install it on their own accounts, but Software Mapper leaves those out. The app was made by an older version? Then Settings shows a button to make it public first.
+
+Your organizations are read each time you sign in. Leave one, and its repositories are no longer offered after the next sign-in. Maps you already made stay, and keep updating while the app is installed there, until you delete them.
 
 ## Connect an agent
 
@@ -85,7 +97,7 @@ Other agents that support MCP over HTTP can use the address and the `Authorizati
 - Every build has a limit, at least $0.50. All builds together have a monthly limit, $20 until you change it. Both are checked before each call to Claude.
 - Sent to Claude: paths and names, and parts of the code of each component. After a push, only components that changed are sent again.
 - Files that hold secrets are skipped, and secrets found in other files are hidden first. This can miss one, so don't rely on it alone.
-- Search runs on your server. The first build downloads a 34 MB search model from huggingface.co.
+- Search runs on your server. The first build downloads a 55 MB search model from huggingface.co.
 - Answers to your agent contain source code, and go wherever that agent sends them.
 
 ## Update
@@ -94,7 +106,7 @@ Make a backup first. Then, in the folder with the code:
 
 ```
 git pull
-docker compose up -d --build
+docker compose up -d --build --remove-orphans
 ```
 
 A build that is under way stops, and goes on after the restart. What is already paid for is kept.
@@ -115,7 +127,7 @@ docker compose cp db:/var/lib/postgresql/backup.dump backup.dump
 Bring it back, also on a new server with the same `ENCRYPTION_KEY`. **This replaces everything in the database:**
 
 ```
-docker compose stop app
+docker compose stop backend
 docker compose up -d --wait db
 docker compose cp backup.dump db:/var/lib/postgresql/backup.dump
 docker compose exec db pg_restore -U mapper -d mapper --clean --if-exists /var/lib/postgresql/backup.dump
@@ -126,11 +138,20 @@ docker compose up -d
 
 ## When something doesn't work
 
-- `docker compose logs app` says what is wrong, such as a missing setting.
-- `docker compose ps` shows whether both parts are healthy.
+- `docker compose logs backend` says what is wrong, such as a missing setting.
+- `docker compose ps` shows whether all three parts are healthy.
 - "password authentication failed": `POSTGRES_PASSWORD` was changed after the first start. Put the old one back.
 
 ## Development
+
+| Folder      | What is in it                                                                                                     |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| `frontend/` | The web app: React, TypeScript and MUI. In Docker, Caddy serves it and passes `/api` and `/mcp` on to the backend |
+| `backend/`  | The API, the agent address and the background work: Node, TypeScript and Hono                                     |
+| `shared/`   | The types both sides use                                                                                          |
+| `docs/`     | The build guide, the design and the early proofs                                                                  |
+
+Both have their own `Dockerfile`; `compose.yaml` starts them with the database.
 
 You need Node 24, pnpm (`corepack enable`), git 2.36 or newer, and Docker for the test database.
 
@@ -143,9 +164,11 @@ pnpm check
 `pnpm check` runs lint, types and all tests. To click through everything with a made-up GitHub and Claude, without any cost, run these in two terminals and open http://localhost:5173:
 
 ```
-pnpm --filter server demo
-pnpm --filter web dev
+pnpm --filter backend demo
+pnpm --filter frontend dev
 ```
+
+To release a version, push a tag such as `v1.2.3`. When all checks pass, GitHub Actions publishes `software-mapper-backend` and `software-mapper-frontend` on ghcr.io, for x86-64.
 
 For the real server without Docker, fill in `DATABASE_URL` in `.env` too, install Claude Code 2.1.299 or newer, then run `pnpm build` and `pnpm start`.
 

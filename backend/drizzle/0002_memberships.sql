@@ -1,0 +1,1 @@
+ALTER TABLE "owner" ADD COLUMN "memberships" jsonb DEFAULT '[]'::jsonb NOT NULL;

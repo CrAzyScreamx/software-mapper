@@ -1,0 +1,1 @@
+ALTER TABLE "owner" ADD COLUMN "organizations" bigint[] DEFAULT '{}' NOT NULL;

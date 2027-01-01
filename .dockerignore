@@ -1,14 +1,14 @@
-# Only what the image needs, so nothing private gets in by accident.
+# Only what the images need, so nothing private gets in by accident.
 *
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !tsconfig.base.json
 !shared
-!web
-!server/package.json
-!server/drizzle
-!server/src
+!frontend
+!backend/package.json
+!backend/drizzle
+!backend/src
 **/node_modules
 **/dist
 **/.env*
@@ -16,5 +16,5 @@
 **/*.test.tsx
 # The demo and the fakes let anyone sign in.
 **/fake.ts
-server/src/demo
-server/src/facts/samples
+backend/src/demo
+backend/src/facts/samples

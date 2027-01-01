@@ -7,7 +7,7 @@ For everyone writing code here. Read `plan.md` first (decisions, Claude rules, m
 - Work only in the folders you own. Need a change elsewhere? Say so in your final report, don't make it.
 - Only the orchestrator installs packages, commits, and edits `package.json`, `shared/`, `plan.md` and `tasks.md`. Never push anywhere.
 - Look up current library docs with Context7. Several packages are newer than your training data (Hono 5, zod 4, MUI 9, Vitest 5, MCP server 2).
-- Load the matching guidelines skill before writing: `coding-guidelines:hono-guidelines` for `server`, `coding-guidelines:react-guidelines` for `web`.
+- Load the matching guidelines skill before writing: `coding-guidelines:hono-guidelines` for `backend`, `coding-guidelines:react-guidelines` for `frontend`.
 - Files under 500 lines, tests next to the code, no speculative abstractions.
 - Never put real secrets in code, tests, logs or reports. Never read other projects on this computer.
 - Don't call Claude (`claude -p`) unless your task says so, and stay within the amount it gives you.
@@ -17,11 +17,11 @@ For everyone writing code here. Read `plan.md` first (decisions, Claude rules, m
 
 | Owner | Folders |
 |---|---|
-| core | `server/src/{index,app,worker,env}.ts`, `server/src/{db,jobs,auth,github,repositories,settings}/`, `server/drizzle*`, `.github/`, `eslint.config.js`, `.prettierrc`, `.env.example` |
-| maps | `server/src/{facts,claude,maps,lookups}/` |
-| web | `web/` |
+| core | `backend/src/{index,app,worker,env}.ts`, `backend/src/{db,jobs,auth,github,repositories,settings}/`, `backend/drizzle*`, `.github/`, `eslint.config.js`, `.prettierrc`, `.env.example` |
+| maps | `backend/src/{facts,claude,maps,lookups}/` |
+| web | `frontend/` |
 
-Tables: core writes all of `server/src/db/schema.ts` first, for every part, and generates every migration.
+Tables: core writes all of `backend/src/db/schema.ts` first, for every part, and generates every migration.
 
 ## Server parts and how they meet
 
@@ -70,3 +70,13 @@ The session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` on https. Request
 `DATABASE_URL`, `PUBLIC_URL` (the address GitHub and agents use), `ENCRYPTION_KEY` (32 bytes, base64), `PORT` (8787), `DATA_DIR` (search model and temporary copies).
 
 For tests: `TEST_DATABASE_URL=postgres://mapper:mapper@127.0.0.1:5455/mapper_test`. The orchestrator runs that database. Each test file uses its own Postgres schema, so parallel runs don't clash.
+
+## Measuring lookups
+
+`pnpm eval data/eval/wa-manager tune` in `backend` scores real questions on a copy of a real map. `DATABASE_URL` points at that copy, `mapper_eval` in the development database; never at the live one, because every question is saved. The questions quote a private repository, so they stay in the ignored `data` folder; `BRIEF.md` there tells how to write more. Look at misses and tune on `tune` only, then run `check` once.
+
+`data/eval/wa-manager-final` holds 100 more that were used once, for the last check. Write new ones before claiming a gain again: these have been seen.
+
+Deploy with `bash backend/data/eval/deploy.sh`, or from a shell without the evaluation's variables: Compose prefers those over `.env`, and with another `ENCRYPTION_KEY` the server doesn't start.
+
+Tried without gain: pieces of 30 lines instead of 60; other weights for words and connections; adding the score of a file's or component's explanation to its code; spreading an answer over more files; choosing the component by all its finds together; a warning below some score (features that don't exist score like real ones). Reading the best finds again with a second model gained little for 2 seconds (MiniLM) to 11 seconds (gte-reranker-modernbert-base) per question.

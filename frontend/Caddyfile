@@ -1,0 +1,49 @@
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+# The web app, and the way to the backend, so the browser, GitHub and agents all use one address.
+:8080 {
+	@backend path /api/* /mcp/* /health
+	handle @backend {
+		# The backend sets its own headers. It compares the browser's Origin with PUBLIC_URL.
+		reverse_proxy backend:8787
+	}
+
+	handle {
+		root /srv
+		encode
+
+		# The same headers as in backend/src/app.ts, which serves the web app without Docker. A test compares the policy.
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self' data:; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'"
+			Cross-Origin-Opener-Policy same-origin
+			Cross-Origin-Resource-Policy same-origin
+			Origin-Agent-Cluster ?1
+			Referrer-Policy strict-origin-when-cross-origin
+			X-Content-Type-Options nosniff
+			X-DNS-Prefetch-Control off
+			X-Download-Options noopen
+			X-Frame-Options SAMEORIGIN
+			X-Permitted-Cross-Domain-Policies none
+			X-XSS-Protection 0
+			-Server
+		}
+		@https expression `{env.PUBLIC_URL}.startsWith("https:")`
+		header @https Strict-Transport-Security "max-age=15552000; includeSubDomains"
+
+		# Vite puts a hash of the content in these names. A missing one must not look like a page.
+		handle /assets/* {
+			@found file
+			header @found Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		# The web app reads the address itself.
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

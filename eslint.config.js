@@ -5,15 +5,7 @@ import tseslint from 'typescript-eslint';
 
 export default defineConfig(
   // The samples are made-up repositories the parser reads, mistakes included.
-  globalIgnores([
-    '**/dist/',
-    '**/data/',
-    '**/coverage/',
-    'design/',
-    'proofs/',
-    'server/drizzle/',
-    '**/samples/',
-  ]),
+  globalIgnores(['**/dist/', '**/data/', '**/coverage/', 'docs/', 'backend/drizzle/', '**/samples/']),
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],
@@ -23,5 +15,5 @@ export default defineConfig(
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
     },
   },
-  { files: ['web/**/*.{ts,tsx}'], extends: [reactHooks.configs.flat.recommended] },
+  { files: ['frontend/**/*.{ts,tsx}'], extends: [reactHooks.configs.flat.recommended] },
 );

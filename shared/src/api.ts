@@ -10,6 +10,8 @@ export type Repository = {
   mappedAt: string | null;
   error: string | null;
   hasAgentToken: boolean;
+  /** Of the map as it is now, also while it is built. Only in the list of repositories. */
+  size?: { lines: number; parts: number; partsDone: number };
 };
 export type AvailableRepository = { githubId: number; name: string; lines: number; cost: number };
 export type Estimate = {
@@ -59,7 +61,18 @@ export type Build = {
   map: Omit<CodeMap, 'repository' | 'files'>;
 };
 
-export type Snippet = { fileId: string; path: string; startLine: number; code: string };
+export type Snippet = {
+  fileId: string;
+  path: string;
+  startLine: number;
+  code: string;
+  /** What the file does, in one sentence. */
+  about?: string;
+  /** Only when it is of another component than the answer. */
+  component?: string;
+};
+/** Lines in a file, with the function they are in. `code` is set for a single line. */
+export type Place = { path: string; startLine: number; endLine: number; name: string; code?: string };
 export type FileDetail = {
   id: string;
   path: string;
@@ -108,7 +121,17 @@ export type Lookup = {
     explanation: string;
     uses: { id: string; name: string }[];
     usedBy: { id: string; name: string }[];
+    /** Other components that have code in `snippets`, each with the start of its explanation. */
+    others?: { id: string; name: string; explanation: string }[];
     snippets: Snippet[];
+    /** Words of the question that are nowhere in the repository. Older lookups lack this, `mentions` and `more`. */
+    unknown?: string[];
+    /** Where a name from the question is used. */
+    mentions?: Place[];
+    /** Limits and defaults of the files in `snippets`, set outside the code shown. */
+    constants?: Place[];
+    /** Related code that is not in `snippets`. */
+    more?: Place[];
   } | null;
   /** Set when nothing matched. */
   closest: { componentId: string; name: string } | null;
@@ -123,7 +146,16 @@ export type Settings = {
     weeklyUse: number | null;
   };
   spending: { month: string; spent: number; limit: number };
-  github: { repositories: number; installUrl: string };
+  github: {
+    repositories: number;
+    /** Whose repositories they are. */
+    accounts: string[];
+    installUrl: string;
+    /** Where the app is made public, if it is still private: then no organization can add it. */
+    visibilityUrl: string | null;
+    /** The owner's organizations at the last sign-in. `admin`: may add the app without asking. */
+    organizations: { name: string; admin: boolean; connected: boolean; installUrl: string }[];
+  };
 };
 export type AgentCommand = { command: string };
 

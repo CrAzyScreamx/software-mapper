@@ -170,7 +170,7 @@ pnpm --filter backend demo
 pnpm --filter frontend dev
 ```
 
-To release a version, push a tag such as `v1.2.3`. When all checks pass, GitHub Actions publishes `software-mapper-backend` and `software-mapper-frontend` on ghcr.io, for x86-64.
+To release a version, wait until the checks of its commit pass, then push a tag such as `v1.2.3`. The release does not repeat them. GitHub Actions publishes `software-mapper-backend` and `software-mapper-frontend` on ghcr.io, for x86-64.
 
 For the real server without Docker, fill in `DATABASE_URL` in `.env` too, install Claude Code 2.1.299 or newer, then run `pnpm build` and `pnpm start`.
 
